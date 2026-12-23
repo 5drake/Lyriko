@@ -20,10 +20,12 @@ import {
   searchLyricsOnline,
   translateLyricsSmart,
   type YoutubeImportResult,
+  type YoutubeSearchCandidate,
 } from './api';
 import { ExportModal } from './components/ExportModal';
 import { LeftSidebar } from './components/LeftSidebar';
 import { LyricInspector } from './components/LyricInspector';
+import { LyricsInputModal } from './components/LyricsInputModal';
 import { MobileLyricsView } from './components/MobileLyricsView';
 import {
   OnboardingTour,
@@ -39,9 +41,10 @@ import { SongLibraryModal } from './components/SongLibraryModal';
 import { Timeline } from './components/Timeline';
 import { TopBar } from './components/TopBar';
 import { WorkerStatusModal } from './components/WorkerStatusModal';
+import type { WebSongPick } from './components/YoutubeSongSearchPanel';
 import type { RenderResources } from './engine/karaokeRenderer';
 import { analyzeAudioSpectrum } from './engine/spectrumAnalyzer';
-import { YoutubeFallbackController } from './engine/youtubeIframeAudio';
+import { isUnplayableVideoError, YoutubeFallbackController } from './engine/youtubeIframeAudio';
 import {
   getCommunityDbStatus,
   getLibraryRevisionDetail,
@@ -52,7 +55,21 @@ import {
   type PublishSongOptions,
   type PublishSongResult,
 } from './services/communityDb';
-import { probeWorkerHealth, workerUrl } from './workerClient';
+import {
+  isLocalMediaId,
+  loadLatestLocalProject,
+  loadLocalMediaUrl,
+  loadLocalProject,
+  pruneLocalStore,
+  saveLocalProject,
+} from './services/projectStore';
+import {
+  findYoutubeAlternates,
+  loadYoutubeAlternates,
+  saveYoutubeAlternates,
+  type YoutubeSlot,
+} from './services/youtubeAlternates';
+import { isWorkerOnline, probeWorkerHealth, workerUrl } from './workerClient';
 
 const UI_THEME_KEY = 'utakana_ui_theme_v1';
 const UI_FONT_SIZE_KEY = 'utakana_ui_font_size_v1';
@@ -60,6 +77,20 @@ const FRAME_STEP_FPS = 30;
 const FRAME_STEP_SEC = 1 / FRAME_STEP_FPS;
 const SCRUB_BLIP_SEC = 0.068;
 const MAX_UNDO_HISTORY = 40;
+const AUTOSAVE_DELAY_MS = 800;
+const DEMO_PROJECT_ID = 'demo_tobu_toki';
+
+function newProjectId(): string {
+  return `proj_${Date.now().toString(36)}`;
+}
+
+function youtubeWatchUrl(videoId: string): string {
+  return `https://www.youtube.com/watch?v=${videoId}`;
+}
+
+function clampOffset(offsetSec: number): number {
+  return Number(Math.max(-45, Math.min(45, Number(offsetSec) || 0)).toFixed(3));
+}
 
 function loadAudioElementSource(
   el: HTMLAudioElement,
@@ -161,6 +192,15 @@ export default function App() {
     }
   });
   const [libraryModalOpen, setLibraryModalOpen] = useState(false);
+  const [lyricsInputOpen, setLyricsInputOpen] = useState(false);
+  const [lyricsLoading, setLyricsLoading] = useState(false);
+  const [saveState, setSaveState] = useState<'none' | 'saving' | 'saved' | 'error'>('none');
+  const [trackAttachStatus, setTrackAttachStatus] = useState('');
+  const [ytAlternates, setYtAlternates] = useState(loadYoutubeAlternates);
+  const [ytBlocked, setYtBlocked] = useState<{
+    sourceId: string;
+    status: 'searching' | 'failed';
+  } | null>(null);
   const [libraryHubTab, setLibraryHubTab] = useState<'search' | 'library'>('library');
   const [libraryInitialPublish, setLibraryInitialPublish] = useState(false);
   const [libraryInitialQuery, setLibraryInitialQuery] = useState('');
@@ -221,6 +261,15 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
   const ytControllerRef = useRef<YoutubeFallbackController | null>(null);
   const ytLoadedVideoIdRef = useRef<string>('');
+  const ytUnplayableRef = useRef(new Set<string>());
+  const ytCandidatesRef = useRef(new Map<string, YoutubeSearchCandidate[]>());
+  const ytSearchingIdRef = useRef('');
+  const attachTokenRef = useRef(0);
+  const workerWasOnlineRef = useRef(false);
+  const initialProbeRef = useRef<Promise<void> | null>(null);
+  // Only songs the user has worked on are saved; songs merely opened to listen are not.
+  const dirtyProjectIdRef = useRef('');
+  const pendingSaveRef = useRef<KaraokeProject | null>(null);
 
   const audioMode = normalizeAudioPlayMode(project.audioMode);
   const keyShift = Math.max(-6, Math.min(6, Math.round(project.keyShift ?? 0)));
@@ -268,12 +317,56 @@ export default function App() {
     lastHistoryPushRef.current = 0;
   }, []);
 
+  const markDirty = useCallback(() => {
+    dirtyProjectIdRef.current = projectRef.current.id;
+  }, []);
+
+  const flushSave = useCallback(() => {
+    const target = pendingSaveRef.current;
+    if (!target) return;
+    pendingSaveRef.current = null;
+    saveLocalProject(target).then(
+      () => {
+        if (dirtyProjectIdRef.current === target.id && !pendingSaveRef.current) {
+          setSaveState('saved');
+        }
+      },
+      () => setSaveState('error')
+    );
+  }, []);
+
+  useEffect(() => {
+    if (dirtyProjectIdRef.current !== project.id) {
+      setSaveState('none');
+      return;
+    }
+    setSaveState('saving');
+    pendingSaveRef.current = project;
+    const timer = window.setTimeout(flushSave, AUTOSAVE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [project, flushSave]);
+
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') flushSave();
+    };
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('pagehide', flushSave);
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('pagehide', flushSave);
+    };
+  }, [flushSave]);
+
   const updateProjectWithHistory: React.Dispatch<
     React.SetStateAction<KaraokeProject>
   > = useCallback((action) => {
     const prev = projectRef.current;
-    const next = typeof action === 'function' ? action(prev) : action;
-    if (next === prev) return;
+    const updated = typeof action === 'function' ? action(prev) : action;
+    if (updated === prev) return;
+    const next =
+      updated.id === DEMO_PROJECT_ID ? { ...updated, id: newProjectId() } : updated;
+    dirtyProjectIdRef.current = next.id;
     const now = Date.now();
     const shouldCoalesce =
       undoStackRef.current.length > 0 && now - lastHistoryPushRef.current < 450;
@@ -317,20 +410,40 @@ export default function App() {
     showToast('다시 실행됨', { durationMs: 1800 });
   }, [showToast]);
 
-  const refreshWorkerHealth = useCallback(async () => {
-    setWorkerChecking(true);
-    try {
+  const refreshWorkerHealth = useCallback(
+    async (background = false) => {
+      if (!background) setWorkerChecking(true);
       const res = await probeWorkerHealth(3000);
       setWorkerHealth(res);
-    } finally {
-      setWorkerChecking(false);
+      if (background && res && !workerWasOnlineRef.current) {
+        showToast('로컬 워커가 연결되었습니다');
+      }
+      workerWasOnlineRef.current = Boolean(res);
+      if (!background) setWorkerChecking(false);
       setDbProvider(getCommunityDbStatus().provider);
-    }
-  }, []);
+    },
+    [showToast]
+  );
+
+  const firstWorkerProbe = useCallback(() => {
+    initialProbeRef.current ??= refreshWorkerHealth();
+    return initialProbeRef.current;
+  }, [refreshWorkerHealth]);
 
   useEffect(() => {
-    void refreshWorkerHealth();
-  }, [refreshWorkerHealth]);
+    void firstWorkerProbe();
+    // Starting the worker happens in another window, so coming back here is when to look again.
+    const onFocus = () => void refreshWorkerHealth(true);
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [firstWorkerProbe, refreshWorkerHealth]);
+
+  const workerConnected = Boolean(workerHealth?.ok);
+  useEffect(() => {
+    if (!workerOpen || workerConnected) return;
+    const timer = window.setInterval(() => void refreshWorkerHealth(true), 4000);
+    return () => window.clearInterval(timer);
+  }, [workerOpen, workerConnected, refreshWorkerHealth]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = uiTheme;
@@ -449,12 +562,11 @@ export default function App() {
     }
   }, []);
 
-  useEffect(() => {
-    loadDemo();
-  }, [loadDemo]);
-
   // Decode audio file into AudioBuffer + precompute 60fps spectrum
-  const decodeAndAnalyzeAudio = useCallback(async (url: string) => {
+  const decodeAndAnalyzeAudio = useCallback(async (
+    url: string,
+    isCurrent: () => boolean = () => true
+  ) => {
     try {
       const res = await fetch(url);
       const arrBuf = await res.arrayBuffer();
@@ -462,6 +574,7 @@ export default function App() {
       const ctx = new AudioCtx();
       const decoded = await ctx.decodeAudioData(arrBuf);
       await ctx.close().catch(() => {});
+      if (!isCurrent()) return;
 
       setAudioBuffer(decoded);
       setProject((prev) => ({
@@ -469,7 +582,7 @@ export default function App() {
         duration: Number(decoded.duration.toFixed(2)),
       }));
       const spec = await analyzeAudioSpectrum(decoded, 60, 64);
-      setSpectrum(spec);
+      if (isCurrent()) setSpectrum(spec);
     } catch (err) {
       console.error('Audio decode error:', err);
     }
@@ -503,7 +616,7 @@ export default function App() {
           Boolean(opts?.preserveTrackOffsets) || prev.audioFileId === fileId;
         return {
           ...prev,
-          id: prev.id === 'demo_tobu_toki' ? `proj_${Date.now().toString(36)}` : prev.id,
+          id: prev.id === DEMO_PROJECT_ID ? newProjectId() : prev.id,
           audioFileId: fileId,
           audioFileName: originalName,
           youtubeVideoId:
@@ -612,14 +725,14 @@ export default function App() {
   );
 
   const handleChangeMrSyncOffset = useCallback((offsetSec: number) => {
-    const clamped = Math.max(-45, Math.min(45, Number(offsetSec) || 0));
-    setProject((prev) => ({ ...prev, mrSyncOffset: Number(clamped.toFixed(3)) }));
-  }, []);
+    markDirty();
+    setProject((prev) => ({ ...prev, mrSyncOffset: clampOffset(offsetSec) }));
+  }, [markDirty]);
 
   const handleChangeKaraokeSyncOffset = useCallback((offsetSec: number) => {
-    const clamped = Math.max(-45, Math.min(45, Number(offsetSec) || 0));
-    setProject((prev) => ({ ...prev, karaokeSyncOffset: Number(clamped.toFixed(3)) }));
-  }, []);
+    markDirty();
+    setProject((prev) => ({ ...prev, karaokeSyncOffset: clampOffset(offsetSec) }));
+  }, [markDirty]);
 
   const loadSyncedSlotTrack = useCallback(
     async (
@@ -632,6 +745,7 @@ export default function App() {
     ) => {
       setAudioError('');
       setMrSyncStatus('');
+      markDirty();
       const baseAudioId = overrideAudioId ?? project.audioFileId;
       const effectiveShift =
         typeof overrideKeyShift === 'number' && Number.isFinite(overrideKeyShift)
@@ -674,7 +788,7 @@ export default function App() {
         }).catch(() => {});
       }
     },
-    [project.audioFileId, runAutoSyncMr]
+    [markDirty, project.audioFileId, runAutoSyncMr]
   );
 
   const handleMrAudioLoaded = useCallback(
@@ -746,7 +860,12 @@ export default function App() {
       url: string,
       keepBgType?: boolean
     ) => {
-      const shouldLinkAudio = kind === 'video' && !project.audioFileId;
+      const shouldLinkAudio =
+        kind === 'video' &&
+        !project.audioFileId &&
+        !project.youtubeVideoId &&
+        !isLocalMediaId(fileId);
+      markDirty();
       setProject((prev) => ({
         ...prev,
         settings: {
@@ -761,7 +880,13 @@ export default function App() {
         void handleAudioLoaded(fileId, originalName, url);
       }
     },
-    [handleAudioLoaded, loadBackgroundMedia, project.audioFileId]
+    [
+      handleAudioLoaded,
+      loadBackgroundMedia,
+      markDirty,
+      project.audioFileId,
+      project.youtubeVideoId,
+    ]
   );
 
   // Auto-load album cover artwork when no custom background file is uploaded
@@ -820,26 +945,28 @@ export default function App() {
 
   const activeYtTarget = useMemo(() => {
     if (hasAnyAudioTrack) return null;
-    if (audioMode === 'karaoke' && project.karaokeYoutubeId) {
+    const resolve = (slot: YoutubeSlot, sourceId: string, offsetSec: number) => {
+      const alternate = ytAlternates[sourceId];
       return {
-        videoId: project.karaokeYoutubeId,
-        offsetSec: karaokeSyncOffset,
+        slot,
+        sourceId,
+        videoId: alternate?.videoId ?? sourceId,
+        offsetSec: alternate?.offsetSec ?? offsetSec,
+        alternateTitle: alternate?.title,
       };
+    };
+    if (audioMode === 'karaoke' && project.karaokeYoutubeId) {
+      return resolve('karaoke', project.karaokeYoutubeId, karaokeSyncOffset);
     }
     if ((audioMode === 'mr' || audioMode === 'karaoke') && project.mrYoutubeId) {
-      return {
-        videoId: project.mrYoutubeId,
-        offsetSec: mrSyncOffset,
-      };
+      return resolve('mr', project.mrYoutubeId, mrSyncOffset);
     }
     if (project.youtubeVideoId) {
-      return {
-        videoId: project.youtubeVideoId,
-        offsetSec: 0,
-      };
+      return resolve('original', project.youtubeVideoId, 0);
     }
     return null;
   }, [
+    ytAlternates,
     hasAnyAudioTrack,
     audioMode,
     project.karaokeYoutubeId,
@@ -849,6 +976,95 @@ export default function App() {
     mrSyncOffset,
   ]);
   const usingYoutubeFallback = Boolean(activeYtTarget);
+  const activeYtTargetRef = useRef(activeYtTarget);
+  activeYtTargetRef.current = activeYtTarget;
+  const ytAlternatesRef = useRef(ytAlternates);
+  ytAlternatesRef.current = ytAlternates;
+
+  const switchToAlternateVideo = useCallback(async () => {
+    const target = activeYtTargetRef.current;
+    if (!target) return;
+    const { slot, sourceId, videoId } = target;
+    if (ytSearchingIdRef.current === sourceId) return;
+    let candidates = ytCandidatesRef.current.get(sourceId);
+    if (!candidates) {
+      const { title, artist, duration } = projectRef.current;
+      setYtBlocked({ sourceId, status: 'searching' });
+      ytSearchingIdRef.current = sourceId;
+      try {
+        candidates = await findYoutubeAlternates({
+          slot,
+          blockedVideoId: sourceId,
+          title,
+          artist,
+          duration,
+        });
+        ytCandidatesRef.current.set(sourceId, candidates);
+      } catch {
+        candidates = [];
+        if (activeYtTargetRef.current?.sourceId === sourceId) {
+          showToast('대체 영상 검색이 응답하지 않습니다. 잠시 후 재생을 다시 눌러 주세요.', {
+            durationMs: 6000,
+          });
+        }
+      } finally {
+        ytSearchingIdRef.current = '';
+      }
+    }
+    if (activeYtTargetRef.current?.sourceId !== sourceId) return;
+
+    const playable = candidates.filter((c) => !ytUnplayableRef.current.has(c.videoId));
+    const next =
+      playable[(playable.findIndex((c) => c.videoId === videoId) + 1) % playable.length];
+    if (!next) {
+      const stillPlayable = videoId !== sourceId && !ytUnplayableRef.current.has(videoId);
+      setYtBlocked(stillPlayable ? null : { sourceId, status: 'failed' });
+      if (stillPlayable) showToast('바꿀 수 있는 다른 영상이 없습니다');
+      else setIsPlaying(false);
+      return;
+    }
+    setYtBlocked(null);
+    if (next.videoId === videoId) {
+      showToast('바꿀 수 있는 다른 영상이 없습니다');
+      return;
+    }
+    setYtAlternates((prev) => ({
+      ...prev,
+      [sourceId]: { videoId: next.videoId, title: next.title, offsetSec: target.offsetSec },
+    }));
+  }, [showToast]);
+
+  const handleYoutubeErrorRef = useRef<(code: number, msg: string) => void>(() => {});
+  handleYoutubeErrorRef.current = (code, msg) => {
+    if (activeYtTargetRef.current && isUnplayableVideoError(code)) {
+      ytUnplayableRef.current.add(ytLoadedVideoIdRef.current);
+      void switchToAlternateVideo();
+      return;
+    }
+    setAudioError(msg);
+    setIsPlaying(false);
+  };
+
+  const handleChangeYoutubeOffset = useCallback(
+    (offsetSec: number) => {
+      const target = activeYtTargetRef.current;
+      if (!target) return;
+      const alternate = ytAlternatesRef.current[target.sourceId];
+      if (alternate) {
+        const next = {
+          ...ytAlternatesRef.current,
+          [target.sourceId]: { ...alternate, offsetSec: clampOffset(offsetSec) },
+        };
+        setYtAlternates(next);
+        saveYoutubeAlternates(next);
+      } else if (target.slot === 'karaoke') {
+        handleChangeKaraokeSyncOffset(offsetSec);
+      } else if (target.slot === 'mr') {
+        handleChangeMrSyncOffset(offsetSec);
+      }
+    },
+    [handleChangeKaraokeSyncOffset, handleChangeMrSyncOffset]
+  );
 
   // Clean up YouTube fallback controller on unmount
   useEffect(() => {
@@ -870,17 +1086,31 @@ export default function App() {
       ytControllerRef.current = new YoutubeFallbackController({
         onStateChange: (state) => {
           if (state === 1) {
+            const target = activeYtTargetRef.current;
+            if (target?.alternateTitle) {
+              saveYoutubeAlternates(ytAlternatesRef.current);
+            } else if (target?.slot === 'original') {
+              // A pasted link only has the album length; the video may run longer.
+              const actual = Math.floor(ytControllerRef.current?.getDuration() ?? 0);
+              setProject((prev) =>
+                actual > prev.duration + 1 ? { ...prev, duration: actual } : prev
+              );
+            }
             setYtDirectTapNeeded(false);
             ytControllerRef.current?.setInteractiveMode(false);
           } else if (state === 0) {
             setIsPlaying(false);
           }
         },
-        onError: (_code, msg) => {
-          setAudioError(msg);
-          setIsPlaying(false);
-        },
+        onError: (code, msg) => handleYoutubeErrorRef.current(code, msg),
       });
+    }
+
+    if (ytUnplayableRef.current.has(activeYtTarget.videoId)) {
+      ytLoadedVideoIdRef.current = '';
+      ytControllerRef.current.pause();
+      void switchToAlternateVideo();
+      return;
     }
 
     if (ytLoadedVideoIdRef.current !== activeYtTarget.videoId) {
@@ -897,7 +1127,7 @@ export default function App() {
         playbackRateRef.current
       );
     }
-  }, [activeYtTarget]);
+  }, [activeYtTarget, switchToAlternateVideo]);
 
   // Sync audio playbackRate and volume across local <audio> and YouTube fallback
   useEffect(() => {
@@ -938,9 +1168,11 @@ export default function App() {
     lastFrameTsRef.current = performance.now();
 
     const tick = (now: number) => {
+      if (!isPlayingRef.current) return;
       const audio = audioElRef.current;
       const yt = ytControllerRef.current;
       if (hasAnyAudioTrack && audio && audio.src) {
+        lastFrameTsRef.current = now;
         if (!audio.paused) {
           setCurrentTime(audio.currentTime);
         }
@@ -1160,6 +1392,7 @@ export default function App() {
       if (!targetAudioId || targetLines.length === 0 || aiAligning) {
         return;
       }
+      markDirty();
       setAiAligning(true);
       setAiAlignStatus('보컬 음소 가사 싱크 정렬 준비 중...');
       setAudioError('');
@@ -1228,7 +1461,7 @@ export default function App() {
         setAiAligning(false);
       }
     },
-    [aiAligning, workerHealth?.gpu?.name]
+    [aiAligning, markDirty, workerHealth?.gpu?.name]
   );
 
   const runAutoLyricsPipeline = useCallback(
@@ -1247,13 +1480,27 @@ export default function App() {
       const q = opts.query.trim();
       if (!q) return;
       const snap = projectRef.current;
+      const isCurrentSong = () =>
+        !opts.youtubeVideoId || projectRef.current.youtubeVideoId === opts.youtubeVideoId;
       setAiAlignStatus('공식 가사 검색 중...');
+      setLyricsLoading(true);
       try {
         const targetDur =
           opts.audioDuration ?? (snap.audioFileId ? snap.duration : undefined);
-        const results = await searchLyricsOnline(q, targetDur);
+        let results = await searchLyricsOnline(q, targetDur);
+        if (results.length === 0 && opts.fallbackTitle && targetDur) {
+          // The artist may be a cover singer; a title match of the same length is the same song.
+          results = (await searchLyricsOnline(opts.fallbackTitle, targetDur)).filter(
+            (r) => Math.abs(r.duration - targetDur) <= 10
+          );
+        }
+        if (!isCurrentSong()) return;
+        const linesBefore = projectRef.current.lines;
         if (results.length === 0) {
           setAiAlignStatus('자동 검색된 공식 가사가 없습니다.');
+          showToast('가사를 찾지 못했습니다. [가사 넣기]에서 직접 넣어 주세요.', {
+            durationMs: 5000,
+          });
           return;
         }
         const preferred = results.find((r) => r.hasSynced) ?? results[0];
@@ -1268,7 +1515,11 @@ export default function App() {
         const dur = targetDur || preferred.duration || snap.duration;
         const appliedTitle = preferred.trackName || opts.fallbackTitle || snap.title;
         const appliedArtist = preferred.artistName || opts.fallbackArtist || snap.artist;
-        setAiAlignStatus('공식 가사 변환 · 일본어 웹 후리가나 매칭 중...');
+        setAiAlignStatus(
+          isWorkerOnline()
+            ? '공식 가사 변환 · 일본어 웹 후리가나 매칭 중...'
+            : '가사를 찾았습니다. 한국어 발음으로 바꾸는 중... (처음에는 사전을 받느라 조금 걸립니다)'
+        );
         const { lines, furiganaSource } = await convertJapaneseLyricsWithMeta({
           rawText,
           duration: dur,
@@ -1276,6 +1527,8 @@ export default function App() {
           title: appliedTitle,
           artist: appliedArtist,
         });
+        // Lyrics the user entered while this was running win over the automatic ones.
+        if (!isCurrentSong() || projectRef.current.lines !== linesBefore) return;
         const furiganaNote = furiganaSource?.matched
           ? ` · ${furiganaSource.sourceLabel} 후리가나 ${
               furiganaSource.overriddenSegments > 0
@@ -1307,10 +1560,15 @@ export default function App() {
               youtubeVideoId: targetVid,
               lines,
             });
+            if (!isCurrentSong()) return;
             finalLines = transRes.lines;
+            const translations = new Map(transRes.lines.map((l) => [l.id, l.koTranslation]));
             setProject((prev) => ({
               ...prev,
-              lines: transRes.lines,
+              lines: prev.lines.map((l) => ({
+                ...l,
+                koTranslation: l.koTranslation || translations.get(l.id) || '',
+              })),
               settings: { ...prev.settings, showTranslation: true },
             }));
           } catch {
@@ -1328,14 +1586,204 @@ export default function App() {
           });
         } else {
           setAiAlignStatus(`공식 가사 ${finalLines.length}줄 적용 완료${furiganaNote}!`);
+          showToast(
+            preferred.hasSynced
+              ? `가사 ${finalLines.length}줄을 줄 단위 싱크로 맞췄습니다`
+              : `가사 ${finalLines.length}줄을 넣었습니다. 싱크 정보가 없어 직접 맞춰 주세요.`,
+            { durationMs: 5000 }
+          );
         }
       } catch (err) {
-        setAiAlignStatus(
-          `가사 자동 적용 실패: ${err instanceof Error ? err.message : String(err)}`
-        );
+        const msg = `가사 자동 적용 실패: ${err instanceof Error ? err.message : String(err)}`;
+        setAiAlignStatus(msg);
+        if (isCurrentSong()) showToast(msg, { durationMs: 6000 });
+      } finally {
+        if (isCurrentSong()) setLyricsLoading(false);
       }
     },
-    [runAiLyricsForcedAlign]
+    [runAiLyricsForcedAlign, showToast]
+  );
+
+  const resetForNewSong = useCallback(() => {
+    flushSave();
+    attachTokenRef.current += 1;
+    setTrackAttachStatus('');
+    setLyricsLoading(false);
+    setYtBlocked(null);
+    // The playback loop may tick once more before React commits; stop it from restoring the old time.
+    isPlayingRef.current = false;
+    ytControllerRef.current?.pause();
+    clearAudioElementSource(audioElRef.current);
+    setAudioBuffer(null);
+    setSpectrum(undefined);
+    setAudioError('');
+    setIsPlaying(false);
+    setCurrentTime(0);
+    setMrSyncMonitorOriginal(false);
+    setMrSyncStatus('');
+    resolvedAudioSpecRef.current = '';
+    prevEffectiveModeRef.current = 'original';
+    keyShiftRef.current = 0;
+    clearHistory();
+  }, [clearHistory, flushSave]);
+
+  const attachYoutubeTracks = useCallback(
+    async (song: Pick<KaraokeProject, 'youtubeVideoId' | 'mrYoutubeId' | 'karaokeYoutubeId'>) => {
+      if (!song.youtubeVideoId) return;
+      const token = ++attachTokenRef.current;
+      const isCurrent = () => attachTokenRef.current === token;
+      const importTrack = (videoId: string, label: string) =>
+        importYoutubeWithProgress(youtubeWatchUrl(videoId), 'audio', (job) => {
+          if (isCurrent()) setTrackAttachStatus(`${label} 음원 연결 중 ${job.percent}%`);
+        });
+      setTrackAttachStatus('음원 연결 준비 중');
+      try {
+        const original = await importTrack(song.youtubeVideoId, '원곡');
+        const mr =
+          isCurrent() && song.mrYoutubeId
+            ? await importTrack(song.mrYoutubeId, 'MR').catch(() => null)
+            : null;
+        const karaoke =
+          isCurrent() && song.karaokeYoutubeId
+            ? await importTrack(song.karaokeYoutubeId, '노래방').catch(() => null)
+            : null;
+        if (!isCurrent()) return;
+
+        // Undo snapshots taken before this point must not drop the attached audio.
+        const withTracks = (p: KaraokeProject): KaraokeProject => ({
+          ...p,
+          audioFileId: original.media.id,
+          audioFileName: original.media.originalName,
+          ...(mr && { mrAudioFileId: mr.media.id, mrAudioFileName: mr.media.originalName }),
+          ...(karaoke && {
+            karaokeAudioFileId: karaoke.media.id,
+            karaokeAudioFileName: karaoke.media.originalName,
+          }),
+        });
+        undoStackRef.current = undoStackRef.current.map(withTracks);
+        redoStackRef.current = redoStackRef.current.map(withTracks);
+        resolvedAudioSpecRef.current = '';
+        setProject(withTracks);
+
+        const prepared = await prepareProcessedAudioApi({
+          audioFileId: original.media.id,
+          mode: 'original',
+          keyShift: 0,
+        }).catch(() => null);
+        if (isCurrent()) {
+          setTrackAttachStatus('파형 분석 중');
+          await decodeAndAnalyzeAudio(prepared?.url ?? original.media.url, isCurrent);
+        }
+      } catch (err) {
+        if (isCurrent()) {
+          showToast(
+            `음원을 연결하지 못해 YouTube로 계속 재생합니다: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+            { durationMs: 6000 }
+          );
+        }
+      } finally {
+        if (isCurrent()) setTrackAttachStatus('');
+      }
+    },
+    [decodeAndAnalyzeAudio, showToast]
+  );
+
+  const restoreProject = useCallback(
+    async (saved: KaraokeProject) => {
+      const { bgFileId, bgType } = saved.settings;
+      const uploadedAudioOnly = Boolean(saved.audioFileId && !saved.youtubeVideoId);
+      if ((bgFileId && !isLocalMediaId(bgFileId)) || uploadedAudioOnly) {
+        await firstWorkerProbe();
+      }
+      const bgUrl = !bgFileId
+        ? null
+        : isLocalMediaId(bgFileId)
+        ? await loadLocalMediaUrl(bgFileId)
+        : isWorkerOnline()
+        ? workerUrl(`/api/media/${bgFileId}`)
+        : null;
+
+      resetForNewSong();
+      setProject({
+        ...saved,
+        ...(uploadedAudioOnly && isWorkerOnline()
+          ? {}
+          : {
+              audioFileId: undefined,
+              audioFileName: undefined,
+              mrAudioFileId: undefined,
+              mrAudioFileName: undefined,
+              karaokeAudioFileId: undefined,
+              karaokeAudioFileName: undefined,
+              vocalFileId: undefined,
+              vocalFileName: undefined,
+            }),
+      });
+      setBgVideo(null);
+      if (bgUrl) {
+        loadBackgroundMedia(bgType === 'video' ? 'video' : 'image', bgUrl);
+      } else if (bgFileId && saved.settings.albumArtUrl) {
+        // The background lives on a worker that is off; keep the reference and show the cover.
+        loadBackgroundMedia('image', saved.settings.albumArtUrl);
+      }
+      setSelectedLineId(saved.lines[0]?.id ?? null);
+      void firstWorkerProbe().then(() => {
+        if (isWorkerOnline() && projectRef.current.id === saved.id) {
+          void attachYoutubeTracks(saved);
+        }
+      });
+    },
+    [attachYoutubeTracks, firstWorkerProbe, loadBackgroundMedia, resetForNewSong]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const latest = await loadLatestLocalProject().catch(() => null);
+      if (cancelled) return;
+      if (latest) {
+        await restoreProject(latest);
+        showToast(`"${latest.title}" 작업을 이어서 불러왔습니다`, { durationMs: 4000 });
+      } else {
+        await loadDemo();
+      }
+      await pruneLocalStore().catch(() => {});
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // Runs once on startup; every dependency is a stable callback.
+  }, [loadDemo, restoreProject, showToast]);
+
+  const handleOpenSavedProject = useCallback(
+    async (id: string) => {
+      flushSave();
+      const saved = await loadLocalProject(id);
+      if (!saved) throw new Error('저장된 작업을 찾을 수 없습니다.');
+      await saveLocalProject(saved);
+      await restoreProject(saved);
+    },
+    [flushSave, restoreProject]
+  );
+
+  const handleApplyRawLyrics = useCallback(
+    async (rawText: string) => {
+      const target = projectRef.current;
+      const { lines } = await convertJapaneseLyricsWithMeta({
+        rawText,
+        duration: target.duration,
+        longVowelMode: 'vowel',
+        title: target.title,
+        artist: target.artist,
+      });
+      if (projectRef.current.id !== target.id) return;
+      updateProjectWithHistory((prev) => ({ ...prev, lines }));
+      setSelectedLineId(lines[0]?.id ?? null);
+      showToast(`가사 ${lines.length}줄을 넣었습니다`, { canUndoAction: true, durationMs: 4200 });
+    },
+    [showToast, updateProjectWithHistory]
   );
 
   const handleYoutubeImported = useCallback(
@@ -1349,15 +1797,24 @@ export default function App() {
         searchQueryOverride?: string;
         forceApplyLyrics?: boolean;
         initialKeyShift?: number;
+        artworkUrl?: string;
       }
     ) => {
       const wasDemoOrEmpty =
-        project.id === 'demo_tobu_toki' || project.lines.length === 0;
+        project.id === DEMO_PROJECT_ID || project.lines.length === 0;
+      const isSameSong = project.youtubeVideoId === result.meta.videoId;
+      const projectId = isSameSong ? project.id : newProjectId();
 
+      flushSave();
+      attachTokenRef.current += 1;
+      setTrackAttachStatus('');
+      setLyricsLoading(false);
+      dirtyProjectIdRef.current = projectId;
       clearHistory();
       setProject((prev) => ({
         ...prev,
-        id: prev.id === 'demo_tobu_toki' ? `proj_${Date.now().toString(36)}` : prev.id,
+        id: projectId,
+        lines: isSameSong ? prev.lines : [],
         title: result.meta.title || prev.title,
         artist: result.meta.artist || prev.artist,
         youtubeVideoId: result.meta.videoId || prev.youtubeVideoId,
@@ -1371,16 +1828,20 @@ export default function App() {
         karaokeSyncOffset: 0,
         vocalFileId: undefined,
         vocalFileName: undefined,
-        ...(mode === 'video'
-          ? {
-              settings: {
-                ...prev.settings,
-                bgType: 'video',
+        settings: {
+          ...prev.settings,
+          albumArtUrl:
+            opts?.artworkUrl ||
+            (isSameSong ? prev.settings.albumArtUrl : undefined) ||
+            `https://i.ytimg.com/vi/${result.meta.videoId}/hqdefault.jpg`,
+          ...(mode === 'video'
+            ? {
+                bgType: 'video' as const,
                 bgFileId: result.media.id,
                 bgFileName: result.media.originalName,
-              },
-            }
-          : {}),
+              }
+            : {}),
+        },
       }));
 
       if (mode === 'video') {
@@ -1442,7 +1903,16 @@ export default function App() {
         });
       }
     },
-    [clearHistory, handleAudioLoaded, loadBackgroundMedia, project.id, project.lines.length, runAutoLyricsPipeline]
+    [
+      clearHistory,
+      flushSave,
+      handleAudioLoaded,
+      loadBackgroundMedia,
+      project.id,
+      project.lines.length,
+      project.youtubeVideoId,
+      runAutoLyricsPipeline,
+    ]
   );
 
   const handlePublishCurrentSong = useCallback(
@@ -1496,7 +1966,7 @@ export default function App() {
   );
 
   const handleLoadLibrarySong = useCallback(
-    async (song: LibrarySongSummary, revId?: string) => {
+    async (song: Pick<LibrarySongSummary, 'youtubeVideoId' | 'title'>, revId?: string) => {
       if (libraryLoadingId) return;
       setLibraryLoadingId(song.youtubeVideoId);
       setLibraryLoadStatus(`"${song.title}" 분석 데이터 불러오는 중...`);
@@ -1506,25 +1976,13 @@ export default function App() {
           ? await getLibraryRevisionDetail(song.youtubeVideoId, revId)
           : await getLibrarySongDetail(song.youtubeVideoId);
         if (!record || !record.lines.length) {
-          setLibraryLoadStatus('라이브러리에서 곡 데이터를 찾을 수 없습니다.');
-          return;
+          throw new Error('라이브러리에서 곡 데이터를 찾을 수 없습니다.');
         }
 
-        clearAudioElementSource(audioElRef.current);
-        setAudioBuffer(null);
-        setSpectrum(undefined);
-        setIsPlaying(false);
-        setCurrentTime(0);
-        setMrSyncMonitorOriginal(false);
-        setMrSyncStatus('');
-        resolvedAudioSpecRef.current = '';
-        prevEffectiveModeRef.current = 'original';
-        keyShiftRef.current = 0;
-
-        clearHistory();
+        resetForNewSong();
         setProject((prev) => ({
           ...prev,
-          id: prev.id === 'demo_tobu_toki' ? `proj_${Date.now().toString(36)}` : prev.id,
+          id: newProjectId(),
           title: record.title || prev.title,
           artist: record.artist || prev.artist,
           duration: record.duration > 0 ? record.duration : prev.duration,
@@ -1553,102 +2011,10 @@ export default function App() {
           },
         }));
         setSelectedLineId(record.lines[0]?.id ?? null);
-        setAiAlignStatus(
-          `라이브러리 로드 완료 · ${record.lines.length}소절`
-        );
-
-        if (!workerHealth?.ok) {
-          setLibraryLoadStatus(
-            `"${record.title}" 불러오기 완료! YouTube 스트리밍으로 바로 재생할 수 있습니다.`
-          );
-          setLibraryModalOpen(false);
-          return;
-        }
-
-        setLibraryLoadStatus(`원곡 음원 연결 중 (${record.title})...`);
-        const origRes = await importYoutubeWithProgress(
-          `https://www.youtube.com/watch?v=${record.youtubeVideoId}`,
-          'audio',
-          (job) => {
-            setLibraryLoadStatus(`원곡 연결 중: ${job.message} (${job.percent}%)`);
-          }
-        );
-
-        await handleAudioLoaded(
-          origRes.media.id,
-          origRes.media.originalName,
-          origRes.media.url,
-          {
-            youtubeVideoId: record.youtubeVideoId,
-            initialKeyShift: 0,
-            preserveTrackOffsets: true,
-          }
-        );
-
-        if (record.mrYoutubeId) {
-          setLibraryLoadStatus('MR 트랙 자동 연결 중...');
-          try {
-            const mrRes = await importYoutubeWithProgress(
-              `https://www.youtube.com/watch?v=${record.mrYoutubeId}`,
-              'audio',
-              (job) => {
-                setLibraryLoadStatus(`MR 연결 중: ${job.message} (${job.percent}%)`);
-              }
-            );
-            const mrOffset = record.mrSyncOffset ?? 0;
-            setProject((prev) => ({
-              ...prev,
-              mrAudioFileId: mrRes.media.id,
-              mrAudioFileName: mrRes.media.originalName,
-              mrYoutubeId: record.mrYoutubeId,
-              mrSyncOffset: mrOffset,
-            }));
-            void prepareProcessedAudioApi({
-              audioFileId: origRes.media.id,
-              mrAudioFileId: mrRes.media.id,
-              mode: 'mr',
-              keyShift: 0,
-              mrSyncOffset: mrOffset,
-              monitorOriginal: false,
-            }).catch(() => {});
-          } catch {
-            // original + lyrics still loaded cleanly
-          }
-        }
-
-        if (record.karaokeYoutubeId) {
-          setLibraryLoadStatus('노래방 트랙 자동 연결 중...');
-          try {
-            const krRes = await importYoutubeWithProgress(
-              `https://www.youtube.com/watch?v=${record.karaokeYoutubeId}`,
-              'audio',
-              (job) => {
-                setLibraryLoadStatus(`노래방 연결 중: ${job.message} (${job.percent}%)`);
-              }
-            );
-            const krOffset = record.karaokeSyncOffset ?? 0;
-            setProject((prev) => ({
-              ...prev,
-              karaokeAudioFileId: krRes.media.id,
-              karaokeAudioFileName: krRes.media.originalName,
-              karaokeYoutubeId: record.karaokeYoutubeId,
-              karaokeSyncOffset: krOffset,
-            }));
-            void prepareProcessedAudioApi({
-              audioFileId: origRes.media.id,
-              karaokeAudioFileId: krRes.media.id,
-              mode: 'karaoke',
-              keyShift: 0,
-              karaokeSyncOffset: krOffset,
-              monitorOriginal: false,
-            }).catch(() => {});
-          } catch {
-            // original + lyrics still loaded cleanly
-          }
-        }
-
+        setAiAlignStatus(`라이브러리 로드 완료 · ${record.lines.length}소절`);
         setLibraryLoadStatus(`"${record.title}" 불러오기 완료!`);
         setLibraryModalOpen(false);
+        if (isWorkerOnline()) void attachYoutubeTracks(record);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         setLibraryLoadStatus(`라이브러리 로드 오류: ${msg}`);
@@ -1657,7 +2023,54 @@ export default function App() {
         setLibraryLoadingId(null);
       }
     },
-    [clearHistory, handleAudioLoaded, libraryLoadingId, workerHealth?.ok]
+    [attachYoutubeTracks, libraryLoadingId, resetForNewSong]
+  );
+
+  const handleStartWebSong = useCallback(
+    async ({ original, mr, karaoke, resolvedSong }: WebSongPick) => {
+      const shared = await getLibrarySongDetail(original.videoId);
+      if (shared) {
+        await handleLoadLibrarySong(shared);
+        showToast('공유 라이브러리에 있는 곡이라 맞춰 둔 가사와 싱크를 불러왔습니다', {
+          durationMs: 5000,
+        });
+        return;
+      }
+
+      resetForNewSong();
+      const title = resolvedSong?.title || original.title;
+      const artist = resolvedSong?.artist || original.channel;
+      const id = newProjectId();
+      dirtyProjectIdRef.current = id;
+      setProject((prev) => ({
+        ...createDefaultProject(),
+        id,
+        title,
+        artist,
+        duration: original.duration,
+        youtubeVideoId: original.videoId,
+        mrYoutubeId: mr?.videoId,
+        karaokeYoutubeId: karaoke?.videoId,
+        settings: {
+          ...prev.settings,
+          albumArtUrl:
+            resolvedSong?.artworkUrl?.replace('100x100bb', '600x600bb') ||
+            `https://i.ytimg.com/vi/${original.videoId}/hqdefault.jpg`,
+        },
+      }));
+      setSelectedLineId(null);
+      setLibraryModalOpen(false);
+      void runAutoLyricsPipeline({
+        query: resolvedSong?.canonicalQuery || `${title} ${artist}`,
+        audioDuration: original.duration,
+        youtubeVideoId: original.videoId,
+        fallbackTitle: title,
+        fallbackArtist: artist,
+        forceApply: true,
+        autoTranslate: isWorkerOnline(),
+      });
+    },
+    [handleLoadLibrarySong, resetForNewSong, runAutoLyricsPipeline, showToast]
   );
 
   const stopAudioScrub = useCallback(() => {
@@ -1815,6 +2228,8 @@ export default function App() {
           );
           setIsPlaying(false);
         });
+      } else if (activeYtTarget && ytUnplayableRef.current.has(activeYtTarget.videoId)) {
+        void switchToAlternateVideo();
       } else if (activeYtTarget && yt) {
         const ytStart = Math.max(0, startAt - activeYtTarget.offsetSec);
         yt.setVolume(volume);
@@ -1844,6 +2259,7 @@ export default function App() {
     project.duration,
     hasAnyAudioTrack,
     activeYtTarget,
+    switchToAlternateVideo,
     volume,
     playbackRate,
   ]);
@@ -1888,7 +2304,12 @@ export default function App() {
   // Global keyboard shortcuts: Ctrl/Cmd+K (search), Ctrl/Cmd+Z/Y (undo/redo), Space (play/pause), ArrowLeft/Right seek, Comma/Period 1-frame scrub
   useEffect(() => {
     const anyModalOpen =
-      tourOpen || libraryModalOpen || settingsOpen || workerOpen || exportOpen;
+      tourOpen ||
+      libraryModalOpen ||
+      settingsOpen ||
+      workerOpen ||
+      exportOpen ||
+      lyricsInputOpen;
     if (anyModalOpen) return;
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -1943,6 +2364,7 @@ export default function App() {
     settingsOpen,
     workerOpen,
     exportOpen,
+    lyricsInputOpen,
     handleTogglePlay,
     handleSeek,
     handleStepFrame,
@@ -1969,6 +2391,7 @@ export default function App() {
         isMobile={isMobile}
         songTitle={project.title}
         songArtist={project.artist}
+        saveState={saveState}
         onToggleTheme={() => setUiTheme((t) => (t === 'light' ? 'dark' : 'light'))}
         onOpenExport={() => {
           if (isPlaying) handleTogglePlay();
@@ -2037,6 +2460,28 @@ export default function App() {
             mrSyncStatus={mrSyncStatus}
             mrSyncMonitorOriginal={mrSyncMonitorOriginal}
             usingYoutubeFallback={usingYoutubeFallback}
+            youtubeTrack={
+              activeYtTarget && {
+                slot: activeYtTarget.slot,
+                sourceUrl: youtubeWatchUrl(activeYtTarget.sourceId),
+                offsetSec: activeYtTarget.offsetSec,
+                status:
+                  ytBlocked?.sourceId === activeYtTarget.sourceId
+                    ? ytBlocked.status
+                    : activeYtTarget.alternateTitle
+                    ? 'replaced'
+                    : 'ok',
+                alternateTitle: activeYtTarget.alternateTitle,
+                onChangeOffset: handleChangeYoutubeOffset,
+                onTryAnother: () => void switchToAlternateVideo(),
+              }
+            }
+            trackAttachStatus={trackAttachStatus}
+            onAttachTracks={
+              workerConnected && usingYoutubeFallback && project.youtubeVideoId
+                ? () => void attachYoutubeTracks(project)
+                : undefined
+            }
             mobileMode={isMobile}
             audioError={audioError}
             selectedLineId={selectedLineId}
@@ -2044,7 +2489,10 @@ export default function App() {
             onTogglePlay={handleTogglePlay}
             onChangeAudioMode={(mode) => {
               if (mode === 'original') setMrSyncMonitorOriginal(false);
+              const dirtyId = dirtyProjectIdRef.current;
               updateProjectWithHistory((prev) => ({ ...prev, audioMode: mode }));
+              // Switching tracks while listening is not an edit worth saving.
+              dirtyProjectIdRef.current = dirtyId;
             }}
             onChangeKeyShift={(nextShift) => {
               updateProjectWithHistory((prev) => {
@@ -2107,6 +2555,9 @@ export default function App() {
             onSelectLine={setSelectedLineId}
             onSeek={handleSeek}
             onUpdateProject={updateProjectWithHistory}
+            workerConnected={workerConnected}
+            lyricsLoading={lyricsLoading}
+            onOpenLyricsInput={() => setLyricsInputOpen(true)}
             onRunAiLyricsAlign={() => runAiLyricsForcedAlign()}
             onShiftAllLyrics={handleShiftAllLyrics}
             onLineDeleted={() =>
@@ -2120,15 +2571,30 @@ export default function App() {
         open={exportOpen}
         project={project}
         resources={resources}
+        workerConnected={workerConnected}
+        onOpenWorkerModal={() => {
+          setExportOpen(false);
+          setWorkerOpen(true);
+        }}
         onClose={() => setExportOpen(false)}
       />
+
+      {lyricsInputOpen && (
+        <LyricsInputModal
+          defaultQuery={`${project.title} ${project.artist}`.trim()}
+          duration={project.duration}
+          replacesExisting={project.lines.length > 0}
+          onApply={handleApplyRawLyrics}
+          onClose={() => setLyricsInputOpen(false)}
+        />
+      )}
 
       <WorkerStatusModal
         open={workerOpen}
         project={project}
         workerHealth={workerHealth}
         workerChecking={workerChecking}
-        onRefreshWorker={refreshWorkerHealth}
+        onRefreshWorker={() => refreshWorkerHealth()}
         onPublishCurrentSong={handlePublishCurrentSong}
         onClose={() => setWorkerOpen(false)}
       />
@@ -2141,11 +2607,12 @@ export default function App() {
         initialSearchQuery={libraryInitialQuery}
         initialSearchNonce={librarySearchNonce}
         project={project}
-        workerConnected={Boolean(workerHealth?.ok)}
+        workerConnected={workerConnected}
         libraryVersion={libraryVersion}
         loadingVideoId={libraryLoadingId}
         loadingStatus={libraryLoadStatus}
-        onUpdateProject={setProject}
+        onStartWebSong={handleStartWebSong}
+        onOpenSavedProject={handleOpenSavedProject}
         onYoutubeImported={handleYoutubeImported}
         onMrAudioLoaded={handleMrAudioLoaded}
         onKaraokeAudioLoaded={handleKaraokeAudioLoaded}

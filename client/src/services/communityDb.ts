@@ -19,6 +19,7 @@ const VOTER_ID_KEY = 'utakana_voter_id_v1';
 const LIKED_SONGS_KEY = 'utakana_liked_songs_v1';
 const ADMIN_KEY_SESSION_KEY = 'utakana_admin_key_v1';
 export const ADMIN_CHANGE_EVENT = 'utakana-admin-change';
+const CATALOG_STATS_KEY = 'lyriko_catalog_stats_v1';
 const MAX_LOCAL_ENTRIES = 40;
 const AUTO_HIDE_REPORT_THRESHOLD = 3;
 
@@ -567,7 +568,7 @@ function filterAndSortRecords(
   const sort = opts?.sort || 'recommended';
   const filter = opts?.filter || 'all';
   const includeHidden = Boolean(opts?.includeHidden);
-  const limit = Math.max(1, Math.min(200, opts?.limit ?? 50));
+  const limit = Math.max(1, Math.min(300, opts?.limit ?? 50));
 
   const hiddenCount = normalized.filter((r) => Boolean(r.hidden)).length;
   const reportedCount = normalized.filter(
@@ -633,6 +634,82 @@ export function listLocalCachedSongs(): CommunitySongAnalysis[] {
   );
 }
 
+type CatalogStats = { u: string; n: number; t: boolean };
+
+function readCatalogStats(): Record<string, CatalogStats> {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(CATALOG_STATS_KEY) || '{}');
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+let catalogPromise: Promise<CommunitySongAnalysis[]> | null = null;
+
+export function invalidateLibraryCatalog(): void {
+  catalogPromise = null;
+}
+
+function loadSupabaseCatalog(creds: SupabaseCredentials): Promise<CommunitySongAnalysis[]> {
+  if (!catalogPromise) {
+    const request = fetchSupabaseCatalog(creds);
+    catalogPromise = request;
+    request.catch(() => {
+      if (catalogPromise === request) catalogPromise = null;
+    });
+  }
+  return catalogPromise;
+}
+
+async function fetchSupabaseCatalog(
+  creds: SupabaseCredentials
+): Promise<CommunitySongAnalysis[]> {
+  const base = `${creds.url}/rest/v1/song_analyses`;
+  const res = await fetch(
+    `${base}?select=youtube_video_id,lyrics_hash,pipeline_version,title,artist,duration,artwork_url,mr_youtube_id,mr_sync_offset,karaoke_youtube_id,karaoke_sync_offset,disambiguated_count,device_label,upvotes,status,locked,author_name,edit_note,active_revision_id,revision_count,report_count,hidden,updated_at&order=updated_at.desc&limit=300`,
+    { headers: supabaseHeaders(creds), signal: AbortSignal.timeout(4500) }
+  );
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const rows = (await res.json()) as SupabaseRow[];
+
+  // Line counts need the full lyrics (~33 KB per song), so only songs changed since last time are read.
+  const stats = readCatalogStats();
+  const stale = rows.filter((r) => stats[r.youtube_video_id]?.u !== r.updated_at);
+  if (stale.length > 0) {
+    const ids = stale.map((r) => `"${r.youtube_video_id}"`).join(',');
+    const linesRes = await fetch(
+      `${base}?select=youtube_video_id,updated_at,lines_json&youtube_video_id=in.(${encodeURIComponent(ids)})`,
+      { headers: supabaseHeaders(creds), signal: AbortSignal.timeout(15000) }
+    );
+    if (!linesRes.ok) throw new Error(`HTTP ${linesRes.status}`);
+    for (const row of (await linesRes.json()) as SupabaseRow[]) {
+      const lines = Array.isArray(row.lines_json) ? row.lines_json : [];
+      stats[row.youtube_video_id] = {
+        u: row.updated_at,
+        n: lines.length,
+        t: lines.some((l) => Boolean(l.koTranslation && l.koTranslation.trim())),
+      };
+    }
+    const current = Object.fromEntries(
+      rows.flatMap((r) =>
+        stats[r.youtube_video_id] ? [[r.youtube_video_id, stats[r.youtube_video_id]]] : []
+      )
+    );
+    try {
+      window.localStorage.setItem(CATALOG_STATS_KEY, JSON.stringify(current));
+    } catch {
+      // ignore quota errors
+    }
+  }
+
+  return rows.map((row) => ({
+    ...rowToRecord({ ...row, lines_json: [] }),
+    lineCount: stats[row.youtube_video_id]?.n ?? 0,
+    hasTranslation: stats[row.youtube_video_id]?.t ?? false,
+  }));
+}
+
 export async function listLibrarySongs(opts?: {
   query?: string;
   sort?: LibrarySortType;
@@ -649,24 +726,8 @@ export async function listLibrarySongs(opts?: {
   const creds = getSupabaseCredentials();
   if (creds) {
     try {
-      const orderParam =
-        opts?.sort === 'popular' ? 'upvotes.desc,updated_at.desc' : 'updated_at.desc';
-      const endpoint =
-        `${creds.url}/rest/v1/song_analyses` +
-        `?select=youtube_video_id,lyrics_hash,pipeline_version,title,artist,duration,artwork_url,mr_youtube_id,mr_sync_offset,karaoke_youtube_id,karaoke_sync_offset,disambiguated_count,device_label,upvotes,status,locked,author_name,edit_note,active_revision_id,revision_count,report_count,hidden,updated_at,lines_json` +
-        `&order=${orderParam}&limit=300`;
-      const res = await fetch(endpoint, {
-        headers: supabaseHeaders(creds),
-        signal: AbortSignal.timeout(4500),
-      });
-      if (res.ok) {
-        const rows = (await res.json()) as SupabaseRow[];
-        if (Array.isArray(rows)) {
-          const recs = rows.map(rowToRecord);
-          const result = filterAndSortRecords(recs, opts);
-          return { ...result, provider: 'supabase' };
-        }
-      }
+      const recs = await loadSupabaseCatalog(creds);
+      return { ...filterAndSortRecords(recs, opts), provider: 'supabase' };
     } catch {
       // fall through
     }

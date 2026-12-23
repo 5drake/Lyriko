@@ -5,6 +5,7 @@ interface YtPlayerInstance {
   pauseVideo: () => void;
   seekTo: (seconds: number, allowSeekAhead?: boolean) => void;
   getCurrentTime: () => number;
+  getDuration: () => number;
   getPlayerState: () => number;
   setVolume: (volume: number) => void;
   mute: () => void;
@@ -90,9 +91,14 @@ export function loadYoutubeIframeApi(): Promise<YtNamespace> {
   return ytApiPromise;
 }
 
+// 100: removed or private, 101/150: uploader disallows embedding
+export function isUnplayableVideoError(code: number): boolean {
+  return code === 100 || code === 101 || code === 150;
+}
+
 function formatYoutubeError(code: number): string {
   if (code === 101 || code === 150) {
-    return '이 영상은 업로더가 외부 재생을 제한해 웹 스트리밍이 불가합니다. 로컬 워커를 연결하면 재생할 수 있습니다.';
+    return '이 영상은 올린 사람이 다른 사이트에서의 재생을 막아 두었습니다.';
   }
   if (code === 100) {
     return 'YouTube 영상을 찾을 수 없거나 삭제되었습니다.';
@@ -347,6 +353,10 @@ export class YoutubeFallbackController {
     } catch {
       return this.desiredStartSec;
     }
+  }
+
+  getDuration(): number {
+    return this.player && this.ready ? this.player.getDuration() || 0 : 0;
   }
 
   getPlayerState(): number {

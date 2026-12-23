@@ -9,6 +9,7 @@ import {
   Database,
   Download,
   Flag,
+  FolderOpen,
   History,
   Library,
   Loader2,
@@ -42,6 +43,7 @@ import {
   deleteLibrarySong,
   getLikedSongIds,
   getSavedContributorName,
+  invalidateLibraryCatalog,
   isAdminSessionActive,
   listLibraryRevisions,
   listLibrarySongs,
@@ -56,7 +58,8 @@ import {
   type PublishSongOptions,
   type PublishSongResult,
 } from '../services/communityDb';
-import { YoutubeSongSearchPanel } from './YoutubeSongSearchPanel';
+import { SavedProjectsPanel } from './SavedProjectsPanel';
+import { YoutubeSongSearchPanel, type WebSongPick } from './YoutubeSongSearchPanel';
 
 interface SongLibraryModalProps {
   open: boolean;
@@ -70,7 +73,8 @@ interface SongLibraryModalProps {
   libraryVersion: number;
   loadingVideoId: string | null;
   loadingStatus: string;
-  onUpdateProject: React.Dispatch<React.SetStateAction<KaraokeProject>>;
+  onStartWebSong: (pick: WebSongPick) => Promise<void>;
+  onOpenSavedProject: (id: string) => Promise<void>;
   onYoutubeImported: (
     result: YoutubeImportResult,
     mode: 'audio' | 'video',
@@ -81,6 +85,7 @@ interface SongLibraryModalProps {
       searchQueryOverride?: string;
       forceApplyLyrics?: boolean;
       initialKeyShift?: number;
+      artworkUrl?: string;
     }
   ) => Promise<void>;
   onMrAudioLoaded: (
@@ -189,7 +194,8 @@ export function SongLibraryModal({
   libraryVersion,
   loadingVideoId,
   loadingStatus,
-  onUpdateProject,
+  onStartWebSong,
+  onOpenSavedProject,
   onYoutubeImported,
   onMrAudioLoaded,
   onKaraokeAudioLoaded,
@@ -199,7 +205,7 @@ export function SongLibraryModal({
   onOpenWorkerModal,
   onClose,
 }: SongLibraryModalProps) {
-  const [activeTab, setActiveTab] = useState<'search' | 'library'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'search' | 'library' | 'mine'>(initialTab);
   const [searchBusy, setSearchBusy] = useState(false);
 
   const [query, setQuery] = useState('');
@@ -273,7 +279,7 @@ export function SongLibraryModal({
   }, []);
 
   const fetchCatalog = useCallback(async () => {
-    const res = await listLibrarySongs({ sort: 'recommended', limit: 100 });
+    const res = await listLibrarySongs({ sort: 'recommended', limit: 300 });
     setCatalogItems(res.items);
     setCatalogTotal(res.total);
     setReportedCount(res.reportedCount);
@@ -288,7 +294,7 @@ export function SongLibraryModal({
         sort,
         filter,
         includeHidden: manageMode || filter === 'reported',
-        limit: 80,
+        limit: 300,
       });
       setItems(res.items);
       setTotal(res.total);
@@ -299,8 +305,14 @@ export function SongLibraryModal({
     }
   }, [filter, manageMode, query, sort]);
 
+  const reloadLibrary = useCallback(async () => {
+    invalidateLibraryCatalog();
+    await Promise.all([fetchList(), fetchCatalog()]);
+  }, [fetchList, fetchCatalog]);
+
   useEffect(() => {
     if (!open) return;
+    invalidateLibraryCatalog();
     void fetchCatalog();
   }, [open, libraryVersion, fetchCatalog]);
 
@@ -423,7 +435,7 @@ export function SongLibraryModal({
         }
         setPublishOpen(false);
         setEditNoteInput('');
-        await Promise.all([fetchList(), fetchCatalog()]);
+        await reloadLibrary();
         if (project.youtubeVideoId && expandedRevVid === project.youtubeVideoId) {
           await loadRevisionsFor(project.youtubeVideoId);
         }
@@ -445,6 +457,7 @@ export function SongLibraryModal({
     setVotingVid(vid);
     try {
       const result = await upvoteLibrarySong(vid);
+      invalidateLibraryCatalog();
       if (result) {
         setItems((prev) =>
           prev.map((it) =>
@@ -475,7 +488,7 @@ export function SongLibraryModal({
       const res = await activateLibraryRevision(vid, revId);
       if (res.ok) {
         setNotice(`대표 버전을 v${version}(으)로 전환했습니다.`);
-        await Promise.all([fetchList(), fetchCatalog(), loadRevisionsFor(vid)]);
+        await Promise.all([reloadLibrary(), loadRevisionsFor(vid)]);
         onLibraryChanged?.();
       } else {
         setNotice(res.error || '버전 전환에 실패했습니다.');
@@ -498,7 +511,7 @@ export function SongLibraryModal({
         );
         setReportOpenVid(null);
         setReportNote('');
-        await Promise.all([fetchList(), fetchCatalog()]);
+        await reloadLibrary();
         onLibraryChanged?.();
       }
     } finally {
@@ -521,7 +534,7 @@ export function SongLibraryModal({
           restore: '숨김 해제를 완료했습니다.',
         };
         setNotice(msgMap[action]);
-        await Promise.all([fetchList(), fetchCatalog()]);
+        await reloadLibrary();
         if (expandedRevVid === vid) {
           await loadRevisionsFor(vid);
         }
@@ -541,7 +554,7 @@ export function SongLibraryModal({
       if (ok) {
         setNotice('라이브러리에서 곡을 삭제했습니다.');
         setConfirmDeleteVid(null);
-        await Promise.all([fetchList(), fetchCatalog()]);
+        await reloadLibrary();
         onLibraryChanged?.();
       } else {
         setNotice('관리자 권한이 없거나 삭제에 실패했습니다.');
@@ -630,6 +643,20 @@ export function SongLibraryModal({
                       {libraryHeaderCount}곡
                     </span>
                   </button>
+
+                  <button
+                    type="button"
+                    disabled={searchBusy}
+                    onClick={() => setActiveTab('mine')}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:opacity-45 ${
+                      activeTab === 'mine'
+                        ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/30 shadow-sm'
+                        : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                    }`}
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    <span>내 작업</span>
+                  </button>
                 </>
               )}
             </div>
@@ -709,7 +736,7 @@ export function SongLibraryModal({
             initialQuery={initialSearchQuery}
             autoSearchNonce={initialSearchNonce}
             libraryItems={catalogItems}
-            onUpdateProject={onUpdateProject}
+            onStartWebSong={onStartWebSong}
             onYoutubeImported={onYoutubeImported}
             onMrAudioLoaded={onMrAudioLoaded}
             onKaraokeAudioLoaded={onKaraokeAudioLoaded}
@@ -722,6 +749,16 @@ export function SongLibraryModal({
             onImportComplete={onClose}
           />
         </div>
+
+        {activeTab === 'mine' && (
+          <SavedProjectsPanel
+            currentProjectId={project.id}
+            onOpenProject={async (id) => {
+              await onOpenSavedProject(id);
+              onClose();
+            }}
+          />
+        )}
 
         {activeTab === 'library' && (
           <>
@@ -951,7 +988,7 @@ export function SongLibraryModal({
 
                 <button
                   type="button"
-                  onClick={() => void fetchList()}
+                  onClick={() => void reloadLibrary()}
                   disabled={loading}
                   className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.04] px-2.5 py-1.5 text-[11px] text-slate-300 hover:bg-white/[0.09] transition"
                   title="새로고침"
@@ -1012,8 +1049,8 @@ export function SongLibraryModal({
                   </div>
                 ) : (
                   !workerConnected && (
-                    <span className="text-[10.5px] text-amber-300">
-                      로컬 워커 미연결: 가사·싱크·발음·번역 데이터만 즉시 로드됩니다
+                    <span className="text-[10.5px] text-slate-400">
+                      워커 없이도 YouTube로 바로 재생하고 편집할 수 있습니다
                     </span>
                   )
                 )}
@@ -1114,6 +1151,7 @@ export function SongLibraryModal({
                           <img
                             src={thumb}
                             alt=""
+                            loading="lazy"
                             className="h-14 w-20 rounded-lg object-cover bg-white/[0.04] shrink-0"
                             onError={(e) => {
                               (e.currentTarget as HTMLImageElement).style.display = 'none';

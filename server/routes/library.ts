@@ -285,7 +285,7 @@ libraryRouter.get('/library', (req, res) => {
   const filter = String(req.query.filter || 'all');
   const includeHidden = String(req.query.includeHidden || '') === '1';
   const limitRaw = Number(req.query.limit) || 50;
-  const limit = Math.max(1, Math.min(200, Math.round(limitRaw)));
+  const limit = Math.max(1, Math.min(300, Math.round(limitRaw)));
 
   const records = readLibraryStore();
   const hiddenCount = records.filter((r) => Boolean(r.hidden)).length;

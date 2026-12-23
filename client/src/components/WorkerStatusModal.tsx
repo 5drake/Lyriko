@@ -194,8 +194,9 @@ export function WorkerStatusModal({
             ) : (
               <div className="space-y-1.5 text-[11px] text-slate-400 leading-relaxed">
                 <p>
-                  공용 DB에 이미 분석된 곡은 워커 없이 바로 감상할 수 있습니다. 새로운 곡을
-                  YouTube에서 가져오거나 AI 싱크·MP4 인코딩을 실행하려면 로컬 워커를 실행해 주세요.
+                  곡 검색, 가사·발음 입력, 편집, YouTube 재생은 워커 없이도 됩니다. 음원
+                  내려받기, AI 단어 싱크, 키 조절, MP4 저장을 쓰려면 로컬 워커를 실행해 주세요.
+                  실행하면 자동으로 연결됩니다.
                 </p>
                 <p className="text-[10.5px] text-slate-300 tabular-nums">
                   예상 AI 작업 시간 (4분 곡 기준): RTX 3060 약 30~45초 · RTX 5090 약 10~15초

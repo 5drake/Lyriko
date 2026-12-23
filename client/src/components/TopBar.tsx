@@ -15,6 +15,7 @@ interface TopBarProps {
   isMobile?: boolean;
   songTitle?: string;
   songArtist?: string;
+  saveState: 'none' | 'saving' | 'saved' | 'error';
   onToggleTheme: () => void;
   onOpenExport: () => void;
   onOpenTour: () => void;
@@ -38,6 +39,7 @@ export function TopBar({
   isMobile = false,
   songTitle,
   songArtist,
+  saveState,
   onToggleTheme,
   onOpenExport,
   onOpenTour,
@@ -104,6 +106,20 @@ export function TopBar({
               </span>
             )}
           </button>
+        )}
+        {!isMobile && saveState !== 'none' && (
+          <span
+            role="status"
+            className={`hidden shrink-0 whitespace-nowrap text-[11px] lg:inline ${
+              saveState === 'error' ? 'text-rose-300' : 'text-slate-400'
+            }`}
+          >
+            {saveState === 'saving'
+              ? '저장 중...'
+              : saveState === 'saved'
+              ? '자동 저장됨'
+              : '저장 실패'}
+          </span>
         )}
       </div>
 

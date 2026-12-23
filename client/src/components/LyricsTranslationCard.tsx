@@ -54,14 +54,16 @@ function sourceTypeBadge(type: TranslationSourceType): { label: string; cls: str
 
 interface LyricsTranslationCardProps {
   project: KaraokeProject;
+  workerConnected: boolean;
   onUpdateProject: (updater: (prev: KaraokeProject) => KaraokeProject) => void;
 }
 
 export function LyricsTranslationCard({
   project,
+  workerConnected,
   onUpdateProject,
 }: LyricsTranslationCardProps) {
-  const [mode, setMode] = useState<TranslateMode>('smart');
+  const [mode, setMode] = useState<TranslateMode>(workerConnected ? 'smart' : 'paste');
   const [busy, setBusy] = useState(false);
   const [busyKind, setBusyKind] = useState<'smart' | 'free' | 'other'>('other');
   const [statusMsg, setStatusMsg] = useState('');
@@ -86,6 +88,7 @@ export function LyricsTranslationCard({
   }, [project.id]);
 
   useEffect(() => {
+    if (!workerConnected) return;
     getAiConfig()
       .then((cfg) => {
         setConfig(cfg);
@@ -94,7 +97,7 @@ export function LyricsTranslationCard({
         setBaseUrl(cfg.baseUrl);
       })
       .catch(() => {});
-  }, []);
+  }, [workerConnected]);
 
   const totalCount = project.lines.length;
   const translatedCount = useMemo(
@@ -112,7 +115,7 @@ export function LyricsTranslationCard({
 
   const handleSmartTranslate = async () => {
     if (project.lines.length === 0) {
-      setErrorMsg('먼저 위 [가사] 카드에서 일본어 가사를 불러오세요.');
+      setErrorMsg('먼저 일본어 가사를 넣어 주세요.');
       return;
     }
     setBusy(true);
@@ -179,7 +182,7 @@ export function LyricsTranslationCard({
 
   const handleFreeTranslate = async () => {
     if (project.lines.length === 0) {
-      setErrorMsg('먼저 위 [가사] 카드에서 일본어 가사를 불러오세요.');
+      setErrorMsg('먼저 일본어 가사를 넣어 주세요.');
       return;
     }
     setBusy(true);
@@ -282,7 +285,7 @@ export function LyricsTranslationCard({
 
   const handleApiTranslate = async () => {
     if (project.lines.length === 0) {
-      setErrorMsg('먼저 위 [가사] 카드에서 일본어 가사를 불러오세요.');
+      setErrorMsg('먼저 일본어 가사를 넣어 주세요.');
       return;
     }
     setBusy(true);
@@ -393,12 +396,18 @@ export function LyricsTranslationCard({
         ))}
       </div>
 
+      {!workerConnected && mode !== 'paste' && (
+        <p className="text-[11px] leading-snug text-amber-300">
+          이 방식은 로컬 워커를 켜야 합니다. 지금은 [직접 붙여넣기]로 번역을 넣을 수 있습니다.
+        </p>
+      )}
+
       {mode === 'smart' && (
         <div className="space-y-2">
           <button
             type="button"
             onClick={() => void handleSmartTranslate()}
-            disabled={busy || project.lines.length === 0}
+            disabled={!workerConnected || busy || project.lines.length === 0}
             className="w-full flex items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.08] py-2 text-[11px] font-semibold text-white hover:bg-white/[0.14] disabled:opacity-40 transition"
           >
             {busy && busyKind === 'smart' ? (
@@ -419,7 +428,7 @@ export function LyricsTranslationCard({
               <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={!workerConnected || busy}
                   onClick={() => void handleFreeTranslate()}
                   className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-black/30 px-2 py-1 text-[10px] text-slate-300 hover:bg-white/[0.08] hover:text-white disabled:opacity-40 transition"
                   title="웹 탐색 없이 무료 기계번역으로 모든 줄을 덮어씁니다"
@@ -618,6 +627,7 @@ export function LyricsTranslationCard({
               />
               <button
                 type="button"
+                disabled={!workerConnected}
                 onClick={() => void handleSaveConfig()}
                 className="shrink-0 rounded-lg border border-white/[0.08] bg-white/[0.05] px-2.5 py-1.5 text-[10.5px] font-medium text-slate-200 hover:bg-white/[0.1] transition"
               >
@@ -628,7 +638,7 @@ export function LyricsTranslationCard({
 
           <button
             type="button"
-            disabled={busy || project.lines.length === 0}
+            disabled={!workerConnected || busy || project.lines.length === 0}
             onClick={() => void handleApiTranslate()}
             className="w-full flex items-center justify-center gap-1.5 rounded-lg bg-sky-500 py-2 text-[11px] font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-40 transition"
           >

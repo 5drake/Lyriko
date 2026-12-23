@@ -70,9 +70,21 @@ export function workerWsUrl(wsPath: string): string {
   return `${wsProto}//${window.location.host}${normalizedPath}`;
 }
 
+let workerOnline = false;
+
+export function isWorkerOnline(): boolean {
+  return workerOnline;
+}
+
 export async function probeWorkerHealth(
   timeoutMs = 3000
 ): Promise<WorkerHealthResponse | null> {
+  const health = await requestWorkerHealth(timeoutMs);
+  workerOnline = health !== null;
+  return health;
+}
+
+async function requestWorkerHealth(timeoutMs: number): Promise<WorkerHealthResponse | null> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {

@@ -30,10 +30,19 @@ interface ExportModalProps {
   open: boolean;
   project: KaraokeProject;
   resources: RenderResources;
+  workerConnected: boolean;
+  onOpenWorkerModal: () => void;
   onClose: () => void;
 }
 
-export function ExportModal({ open, project, resources, onClose }: ExportModalProps) {
+export function ExportModal({
+  open,
+  project,
+  resources,
+  workerConnected,
+  onOpenWorkerModal,
+  onClose,
+}: ExportModalProps) {
   const [fps, setFps] = useState<60 | 30>(30);
   const [quality, setQuality] = useState<ExportQualityPreset>('compact');
   const [preferWebCodecs, setPreferWebCodecs] = useState(true);
@@ -347,6 +356,19 @@ export function ExportModal({ open, project, resources, onClose }: ExportModalPr
             </div>
           )}
 
+          {!workerConnected && !exporting && (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-amber-200">
+              <span>MP4 저장에는 로컬 워커가 필요합니다. 편집한 내용은 그대로 유지됩니다.</span>
+              <button
+                type="button"
+                onClick={onOpenWorkerModal}
+                className="shrink-0 rounded-lg border border-amber-400/40 px-3 py-1.5 font-semibold hover:bg-amber-500/20 transition"
+              >
+                워커 연결 안내
+              </button>
+            </div>
+          )}
+
           {/* Footer actions */}
           <div className="flex justify-end gap-2 pt-1">
             {exporting ? (
@@ -369,7 +391,8 @@ export function ExportModal({ open, project, resources, onClose }: ExportModalPr
                 <button
                   type="button"
                   onClick={handleStart}
-                  className="rounded-lg bg-sky-500 px-5 py-2 font-semibold text-slate-950 hover:bg-sky-400 shadow-sm shadow-sky-500/20 transition"
+                  disabled={!workerConnected}
+                  className="rounded-lg bg-sky-500 px-5 py-2 font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-40 shadow-sm shadow-sky-500/20 transition"
                 >
                   {result ? '다시 렌더링' : '렌더링 시작'}
                 </button>

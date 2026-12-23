@@ -30,7 +30,7 @@ import {
   type VisualizerStyle,
   type WipeStyle,
 } from '@shared/types';
-import { uploadMediaFile } from '../api';
+import { addBackgroundFile } from '../api';
 
 interface DesignTabProps {
   project: KaraokeProject;
@@ -116,6 +116,7 @@ export function DesignTab({
   const s = project.settings;
   const [activeTab, setActiveTab] = useState<StyleTabKey>('theme');
   const [uploadingBg, setUploadingBg] = useState(false);
+  const [uploadError, setUploadError] = useState('');
 
   const patchSettings = (patch: Partial<RenderSettings>) => {
     onUpdateProject((prev) => ({
@@ -146,8 +147,9 @@ export function DesignTab({
     const file = e.target.files?.[0];
     if (!file) return;
     setUploadingBg(true);
+    setUploadError('');
     try {
-      const res = await uploadMediaFile('background', file);
+      const res = await addBackgroundFile(file);
       const isVideo =
         !forCdCover &&
         (res.mimeType.startsWith('video/') || /\.(mp4|webm|mov)$/i.test(res.originalName));
@@ -157,6 +159,10 @@ export function DesignTab({
         res.originalName,
         res.url,
         forCdCover
+      );
+    } catch (err) {
+      setUploadError(
+        `파일을 넣지 못했습니다: ${err instanceof Error ? err.message : String(err)}`
       );
     } finally {
       setUploadingBg(false);
@@ -711,6 +717,12 @@ export function DesignTab({
                     </div>
                   )}
 
+                  {uploadError && (
+                    <p role="alert" className="text-[11px] text-rose-300">
+                      {uploadError}
+                    </p>
+                  )}
+
                   {/* Gradient Strip + 3 Stops + Ambient Pills */}
                   <div className="space-y-1.5 pt-1 border-t border-white/[0.06]">
                     <div
@@ -785,6 +797,11 @@ export function DesignTab({
                       className="hidden"
                     />
                   </label>
+                  {uploadError && (
+                    <p role="alert" className="text-[11px] text-rose-300">
+                      {uploadError}
+                    </p>
+                  )}
 
                   <div className="grid grid-cols-2 gap-2">
                     <div>

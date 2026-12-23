@@ -28,6 +28,18 @@ import {
   type RenderResources,
 } from '../engine/karaokeRenderer';
 
+export interface YoutubeTrackControls {
+  slot: 'original' | 'mr' | 'karaoke';
+  sourceUrl: string;
+  offsetSec: number;
+  status: 'ok' | 'searching' | 'replaced' | 'failed';
+  alternateTitle?: string;
+  onChangeOffset: (offsetSec: number) => void;
+  onTryAnother: () => void;
+}
+
+const SLOT_LABEL = { original: '원곡', mr: 'MR', karaoke: '노래방' } as const;
+
 interface StagePreviewProps {
   project: KaraokeProject;
   currentTime: number;
@@ -41,6 +53,9 @@ interface StagePreviewProps {
   mrSyncStatus: string;
   mrSyncMonitorOriginal: boolean;
   usingYoutubeFallback?: boolean;
+  youtubeTrack?: YoutubeTrackControls | null;
+  trackAttachStatus: string;
+  onAttachTracks?: () => void;
   mobileMode?: boolean;
   audioError: string;
   selectedLineId?: string | null;
@@ -74,6 +89,9 @@ export function StagePreview({
   mrSyncStatus,
   mrSyncMonitorOriginal,
   usingYoutubeFallback = false,
+  youtubeTrack,
+  trackAttachStatus,
+  onAttachTracks,
   mobileMode = false,
   audioError,
   resources,
@@ -347,6 +365,27 @@ export function StagePreview({
               </span>
             )}
 
+            {!mobileMode && trackAttachStatus && (
+              <span
+                role="status"
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-sky-400/25 bg-sky-500/15 px-2 py-0.5 text-[11px] font-medium text-sky-300"
+              >
+                <Loader2 className="h-3 w-3 animate-spin" />
+                {trackAttachStatus}
+              </span>
+            )}
+
+            {!mobileMode && onAttachTracks && !trackAttachStatus && (
+              <button
+                type="button"
+                onClick={onAttachTracks}
+                title="음원을 내려받아 키 조절, 파형, AI 싱크를 쓸 수 있게 합니다"
+                className="whitespace-nowrap rounded-md border border-sky-400/35 bg-sky-500/15 px-2 py-0.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 transition"
+              >
+                음원 연결
+              </button>
+            )}
+
             {!mobileMode &&
               normalizeAudioPlayMode(project.audioMode) === 'mr' &&
               !project.mrAudioFileId &&
@@ -500,6 +539,98 @@ export function StagePreview({
             </div>
           </div>
         </div>
+
+        {youtubeTrack &&
+          (youtubeTrack.status !== 'ok' ||
+            (!mobileMode && youtubeTrack.slot !== 'original')) && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center gap-2 bg-white/[0.015] px-3 py-1.5 text-[11px]"
+            >
+              {youtubeTrack.status === 'searching' && (
+                <span className="inline-flex items-center gap-1.5 text-sky-300">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  외부 재생이 막힌 영상입니다. 같은 곡의 다른 영상을 찾는 중...
+                </span>
+              )}
+
+              {youtubeTrack.status === 'failed' && (
+                <span className="text-amber-300">
+                  외부 재생이 막힌 {SLOT_LABEL[youtubeTrack.slot]} 영상이고, 대신 틀 영상도 찾지
+                  못했습니다. 다른 음원 모드로 바꿔 보세요.
+                </span>
+              )}
+
+              {youtubeTrack.status === 'replaced' && (
+                <span
+                  className="min-w-0 max-w-[340px] truncate text-slate-300"
+                  title={youtubeTrack.alternateTitle}
+                >
+                  <span className="text-emerald-300">대체 영상</span>{' '}
+                  {youtubeTrack.alternateTitle}
+                </span>
+              )}
+
+              {youtubeTrack.status === 'replaced' && (
+                <button
+                  type="button"
+                  onClick={youtubeTrack.onTryAnother}
+                  className="rounded-md border border-white/[0.1] bg-white/[0.06] px-2 py-0.5 font-semibold text-slate-100 hover:bg-white/[0.12] transition"
+                >
+                  다른 영상
+                </button>
+              )}
+
+              {youtubeTrack.status === 'failed' && (
+                <a
+                  href={youtubeTrack.sourceUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-semibold text-sky-300 hover:text-sky-200"
+                >
+                  YouTube에서 열기
+                </a>
+              )}
+
+              {!mobileMode &&
+                (youtubeTrack.status === 'ok' || youtubeTrack.status === 'replaced') && (
+                  <span className="inline-flex items-center gap-1">
+                    <span className="mr-0.5 font-medium text-emerald-300">
+                      {SLOT_LABEL[youtubeTrack.slot]} 싱크
+                    </span>
+                    {[-0.5, -0.05].map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => youtubeTrack.onChangeOffset(youtubeTrack.offsetSec + d)}
+                        className="rounded-md border border-white/[0.08] bg-black/35 px-1.5 py-0.5 font-mono tabular-nums text-slate-300 hover:bg-white/[0.08] hover:text-white transition"
+                      >
+                        {d}s
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => youtubeTrack.onChangeOffset(0)}
+                      title="클릭하면 0.00초로 초기화합니다"
+                      className="min-w-[58px] rounded-md border border-white/[0.08] bg-black/35 px-2 py-0.5 font-mono font-semibold tabular-nums text-slate-200"
+                    >
+                      {youtubeTrack.offsetSec >= 0 ? '+' : ''}
+                      {youtubeTrack.offsetSec.toFixed(2)}s
+                    </button>
+                    {[0.05, 0.5].map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => youtubeTrack.onChangeOffset(youtubeTrack.offsetSec + d)}
+                        className="rounded-md border border-white/[0.08] bg-black/35 px-1.5 py-0.5 font-mono tabular-nums text-slate-300 hover:bg-white/[0.08] hover:text-white transition"
+                      >
+                        +{d}s
+                      </button>
+                    ))}
+                  </span>
+                )}
+            </div>
+          )}
 
         {/* Row 3: Active Track Sync Adjustment Strip */}
         {(() => {

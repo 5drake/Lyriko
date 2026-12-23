@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   Clock,
+  FileText,
+  Languages,
   Layers,
   Loader2,
   Play,
@@ -18,6 +20,7 @@ import {
   getReadingCandidatesForSegment,
 } from '@shared/jpPronunciation';
 import { applyWebFurigana, convertJapaneseLyrics } from '../api';
+import { LyricsTranslationCard } from './LyricsTranslationCard';
 
 interface LyricInspectorProps {
   project: KaraokeProject;
@@ -29,6 +32,9 @@ interface LyricInspectorProps {
   onSelectLine: (id: string) => void;
   onSeek: (time: number) => void;
   onUpdateProject: (updater: (prev: KaraokeProject) => KaraokeProject) => void;
+  workerConnected: boolean;
+  lyricsLoading: boolean;
+  onOpenLyricsInput: () => void;
   onRunAiLyricsAlign?: () => Promise<void>;
   onShiftAllLyrics?: (deltaSec: number) => void;
   onLineDeleted?: (jpText: string) => void;
@@ -108,13 +114,18 @@ export function LyricInspector({
   onSelectLine,
   onSeek,
   onUpdateProject,
+  workerConnected,
+  lyricsLoading,
+  onOpenLyricsInput,
   onRunAiLyricsAlign,
   onShiftAllLyrics,
   onLineDeleted,
 }: LyricInspectorProps) {
   const [autoFollow, setAutoFollow] = useState(true);
   const [syncToolsOpen, setSyncToolsOpen] = useState(false);
+  const [translationOpen, setTranslationOpen] = useState(false);
   const [reconverting, setReconverting] = useState(false);
+  const [reconvertError, setReconvertError] = useState('');
   const [webFuriganaBusy, setWebFuriganaBusy] = useState(false);
   const [webFuriganaStatus, setWebFuriganaStatus] = useState('');
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -212,6 +223,7 @@ export function LyricInspector({
 
   const handleReconvertLine = async (line: LyricLine) => {
     setReconverting(true);
+    setReconvertError('');
     try {
       const converted = await convertJapaneseLyrics({
         title: project.title,
@@ -230,6 +242,8 @@ export function LyricInspector({
       if (converted[0]) {
         updateLine(line.id, () => converted[0]);
       }
+    } catch (err) {
+      setReconvertError(err instanceof Error ? err.message : String(err));
     } finally {
       setReconverting(false);
     }
@@ -457,6 +471,40 @@ export function LyricInspector({
         </div>
       </div>
 
+      <div className="grid grid-cols-2 gap-1.5 border-b border-white/[0.07] px-2.5 py-2">
+        <button
+          type="button"
+          onClick={onOpenLyricsInput}
+          className="inline-flex items-center justify-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.03] py-1.5 text-[11px] font-medium text-slate-200 hover:bg-white/[0.08] transition"
+        >
+          <FileText className="h-3.5 w-3.5 text-sky-400" />
+          가사 넣기
+        </button>
+        <button
+          type="button"
+          aria-expanded={translationOpen}
+          onClick={() => setTranslationOpen((v) => !v)}
+          className={`inline-flex items-center justify-center gap-1.5 rounded-md border py-1.5 text-[11px] font-medium transition ${
+            translationOpen
+              ? 'border-sky-400/40 bg-sky-500/15 text-sky-200'
+              : 'border-white/[0.08] bg-white/[0.03] text-slate-200 hover:bg-white/[0.08]'
+          }`}
+        >
+          <Languages className="h-3.5 w-3.5 text-sky-400" />
+          한국어 번역
+        </button>
+      </div>
+
+      {translationOpen && (
+        <div className="max-h-[46%] shrink-0 overflow-y-auto border-b border-white/[0.08] p-2 text-xs">
+          <LyricsTranslationCard
+            project={project}
+            workerConnected={workerConnected}
+            onUpdateProject={onUpdateProject}
+          />
+        </div>
+      )}
+
       {/* Collapsible Global Sync & AI Align Drawer */}
       {syncToolsOpen && (
         <div className="border-b border-white/[0.08] bg-[#0d1322] px-3 py-2.5 space-y-2 text-xs">
@@ -473,11 +521,20 @@ export function LyricInspector({
             )}
             <span>{aiAligning ? 'AI 싱크 정렬 중...' : 'AI 싱크 다시 맞추기'}</span>
           </button>
+          {!project.audioFileId && (
+            <p className="text-[10.5px] leading-snug text-slate-400">
+              {workerConnected
+                ? '재생 화면의 [음원 연결]을 누르면 AI 싱크를 쓸 수 있습니다.'
+                : 'AI 싱크와 웹 후리가나는 로컬 워커를 켜면 쓸 수 있습니다.'}
+            </p>
+          )}
 
           <button
             type="button"
             onClick={() => void handleApplyWebFurigana()}
-            disabled={webFuriganaBusy || aiAligning || project.lines.length === 0}
+            disabled={
+              !workerConnected || webFuriganaBusy || aiAligning || project.lines.length === 0
+            }
             className="w-full flex items-center justify-center gap-1.5 rounded-lg border border-sky-400/35 bg-sky-500/12 py-1.5 px-2.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/20 disabled:opacity-45 transition"
             title="일본 UtaTen 공식 후리가나 페이지를 찾아 한자 독음과 한국어 발음을 자동 보정합니다"
           >
@@ -526,10 +583,26 @@ export function LyricInspector({
       <div className="flex-1 overflow-y-auto p-2 space-y-1.5 min-h-[180px]">
         {project.lines.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center text-center p-6 text-xs text-slate-400 space-y-1.5">
-            <p className="font-medium text-slate-300">가사가 없습니다</p>
-            <p className="text-[11px] text-slate-500 leading-relaxed">
-              상단 [곡 검색 · 라이브러리] 버튼(Ctrl+K)에서 곡을 검색하거나 라이브러리에서 불러오세요.
-            </p>
+            {lyricsLoading ? (
+              <>
+                <Loader2 className="h-5 w-5 animate-spin text-sky-400" />
+                <p className="font-medium text-slate-300">{aiAlignStatus}</p>
+              </>
+            ) : (
+              <>
+                <p className="font-medium text-slate-300">가사가 없습니다</p>
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  가사를 검색하거나 직접 붙여넣으면 한국어 발음까지 자동으로 만들어 드립니다.
+                </p>
+                <button
+                  type="button"
+                  onClick={onOpenLyricsInput}
+                  className="mt-1 rounded-lg bg-sky-500 px-4 py-1.5 font-semibold text-slate-950 hover:bg-sky-400 transition"
+                >
+                  가사 넣기
+                </button>
+              </>
+            )}
           </div>
         ) : (
           project.lines.map((line, idx) => {
@@ -618,6 +691,12 @@ export function LyricInspector({
               </button>
             </div>
           </div>
+
+          {reconvertError && (
+            <p role="alert" className="text-[11px] text-rose-300">
+              {reconvertError}
+            </p>
+          )}
 
           {/* Timing & Slot */}
           <div className="grid grid-cols-3 gap-1.5">

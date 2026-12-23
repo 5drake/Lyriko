@@ -7,6 +7,7 @@ import {
   Loader2,
   Monitor,
   Music,
+  Play,
   Search,
   Sparkles,
   X,
@@ -62,12 +63,19 @@ function formatViews(views?: number): string {
   return `${views}`;
 }
 
+export interface WebSongPick {
+  original: YoutubeSearchCandidate;
+  mr: YoutubeSearchCandidate | null;
+  karaoke: YoutubeSearchCandidate | null;
+  resolvedSong?: ResolvedSongInfo;
+}
+
 export interface YoutubeSongSearchPanelProps {
   project: KaraokeProject;
   initialQuery?: string;
   autoSearchNonce?: number;
   libraryItems: LibrarySongSummary[];
-  onUpdateProject: React.Dispatch<React.SetStateAction<KaraokeProject>>;
+  onStartWebSong: (pick: WebSongPick) => Promise<void>;
   onYoutubeImported: (
     result: YoutubeImportResult,
     mode: 'audio' | 'video',
@@ -78,6 +86,7 @@ export interface YoutubeSongSearchPanelProps {
       searchQueryOverride?: string;
       forceApplyLyrics?: boolean;
       initialKeyShift?: number;
+      artworkUrl?: string;
     }
   ) => Promise<void>;
   onMrAudioLoaded: (
@@ -115,7 +124,7 @@ export function YoutubeSongSearchPanel({
   initialQuery = '',
   autoSearchNonce = 0,
   libraryItems,
-  onUpdateProject,
+  onStartWebSong,
   onYoutubeImported,
   onMrAudioLoaded,
   onKaraokeAudioLoaded,
@@ -164,6 +173,7 @@ export function YoutubeSongSearchPanel({
   const [batchStatus, setBatchStatus] = useState('');
   const [batchPercent, setBatchPercent] = useState(0);
   const [loadingLibMatch, setLoadingLibMatch] = useState(false);
+  const [webStarting, setWebStarting] = useState(false);
 
   const slotLabel = (slot: AudioSlotType) =>
     slot === 'original' ? '원곡' : slot === 'mr' ? 'MR' : '노래방';
@@ -218,7 +228,7 @@ export function YoutubeSongSearchPanel({
       return;
     }
     const q = songQuery.trim();
-    if (q.length < 2) {
+    if (q.length < 2 || /youtu\.?be/i.test(q)) {
       setSuggestRes(null);
       setSuggestLoading(false);
       return;
@@ -271,16 +281,6 @@ export function YoutubeSongSearchPanel({
           mr: Boolean(res.recommended.mr ?? res.candidates.mr[0]),
           karaoke: Boolean(res.recommended.karaoke ?? res.candidates.karaoke[0]),
         });
-        if (res.resolvedSong?.artworkUrl) {
-          const hiResArt = res.resolvedSong.artworkUrl.replace('100x100bb', '600x600bb');
-          onUpdateProject((prev) => ({
-            ...prev,
-            settings: {
-              ...prev.settings,
-              albumArtUrl: hiResArt,
-            },
-          }));
-        }
         return res;
       } catch (err) {
         setYtError(err instanceof Error ? err.message : String(err));
@@ -289,7 +289,7 @@ export function YoutubeSongSearchPanel({
         setYtSearching(false);
       }
     },
-    [batchImporting, onUpdateProject, recordRecentQuery, songQuery, ytSearching]
+    [batchImporting, recordRecentQuery, songQuery, ytSearching]
   );
 
   useEffect(() => {
@@ -325,7 +325,7 @@ export function YoutubeSongSearchPanel({
 
     if (!workerConnected) {
       setYtError(
-        "새 곡 음원 추출 및 AI 자동 싱크는 로컬 GPU 워커가 필요합니다. 우측 하단 '로컬 워커 연결 안내'에서 1클릭 실행 후 이용해 주세요."
+        "음원 내려받기와 AI 싱크에는 로컬 워커가 필요합니다. 워커 없이 시작하려면 '바로 시작'을 눌러 주세요."
       );
       return;
     }
@@ -361,6 +361,7 @@ export function YoutubeSongSearchPanel({
             searchQueryOverride: canonicalQueryOverride,
             forceApplyLyrics: true,
             initialKeyShift: 0,
+            artworkUrl: ytSearchRes?.resolvedSong?.artworkUrl?.replace('100x100bb', '600x600bb'),
           });
         } else if (slot === 'mr') {
           setBatchStatus(`${stepPrefix}: 원곡과 MR 싱크 정렬 및 오디오 준비 중...`);
@@ -391,7 +392,7 @@ export function YoutubeSongSearchPanel({
       const msg = err instanceof Error ? err.message : String(err);
       setYtError(
         msg.toLowerCase().includes('failed to fetch')
-          ? "로컬 GPU 워커와 연결할 수 없습니다. '로컬 워커 연결 안내'에서 워커를 실행한 뒤 다시 시도해 주세요."
+          ? '로컬 워커와 연결이 끊겼습니다. 워커를 다시 실행한 뒤 시도해 주세요.'
           : msg
       );
       setBatchImporting(false);
@@ -399,18 +400,38 @@ export function YoutubeSongSearchPanel({
     }
   };
 
+  const findCand = (slot: AudioSlotType): YoutubeSearchCandidate | null => {
+    if (!ytSearchRes || !enabledSlots[slot]) return null;
+    const vid = pickedIds[slot];
+    return (
+      ytSearchRes.candidates[slot].find((c) => c.videoId === vid) ??
+      ytSearchRes.recommended[slot] ??
+      ytSearchRes.candidates[slot][0] ??
+      null
+    );
+  };
+
+  const handleStartWebSong = async () => {
+    const original = findCand('original');
+    if (!original) return;
+    setWebStarting(true);
+    setYtError('');
+    try {
+      await onStartWebSong({
+        original,
+        mr: findCand('mr'),
+        karaoke: findCand('karaoke'),
+        resolvedSong: ytSearchRes?.resolvedSong,
+      });
+    } catch (err) {
+      setYtError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setWebStarting(false);
+    }
+  };
+
   const handleImportPickedCandidates = async () => {
     if (!ytSearchRes) return;
-    const findCand = (slot: AudioSlotType): YoutubeSearchCandidate | null => {
-      if (!enabledSlots[slot]) return null;
-      const vid = pickedIds[slot];
-      return (
-        ytSearchRes.candidates[slot].find((c) => c.videoId === vid) ??
-        ytSearchRes.recommended[slot] ??
-        ytSearchRes.candidates[slot][0] ??
-        null
-      );
-    };
     await runBatchImportFromCandidates(
       findCand('original'),
       findCand('mr'),
@@ -538,7 +559,7 @@ export function YoutubeSongSearchPanel({
                 setSongQuery(e.target.value);
                 setSuggestOpen(true);
               }}
-              placeholder="곡명 + 가수 검색 (예: 밤을 달리다 요아소비, Overdose なとり)"
+              placeholder="곡명 + 가수 또는 YouTube 링크 (예: 밤을 달리다 요아소비)"
               disabled={ytSearching || batchImporting}
               className="w-full rounded-xl border border-white/[0.1] bg-black/45 pl-9 pr-8 py-2 text-xs sm:text-[13px] text-slate-100 placeholder:text-slate-500 focus:border-sky-400/70 focus:outline-none disabled:opacity-60 transition"
             />
@@ -1090,7 +1111,7 @@ export function YoutubeSongSearchPanel({
                       ? 'PC에서 접속 시 새 곡 음원 추출 · AI 싱크 등록 가능'
                       : workerConnected
                       ? 'AI 싱크 예상 (4분 곡): RTX 3060 약 30~45초 · RTX 5090 약 10~15초'
-                      : '검색·미리보기는 웹에서 바로 가능 · 새 곡 음원 추출/AI 싱크는 로컬 워커 필요 (4분 곡 기준 RTX 3060 약 30~45초 · RTX 5090 약 10~15초)'}
+                      : '가사와 한국어 발음을 자동으로 넣고 YouTube로 재생합니다. 단어 단위 AI 싱크와 키 조절은 로컬 워커가 필요합니다.'}
                   </span>
                 </div>
               </div>
@@ -1121,14 +1142,30 @@ export function YoutubeSongSearchPanel({
                   {`선택한 ${selectedSlotsList.length}종 가져오기`}
                 </button>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => onOpenWorkerModal?.()}
-                  className="inline-flex items-center gap-2 rounded-xl border border-amber-400/45 bg-amber-500/20 px-4 py-2 text-xs font-bold text-amber-200 hover:bg-amber-500/30 transition shadow-sm shrink-0"
-                >
-                  <Cpu className="h-4 w-4" />
-                  로컬 워커 연결 후 가져오기
-                </button>
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onOpenWorkerModal?.()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.12] px-3 py-2 text-xs font-medium text-slate-300 hover:bg-white/[0.06] transition"
+                  >
+                    <Cpu className="h-3.5 w-3.5" />
+                    워커 연결 안내
+                  </button>
+                  <button
+                    type="button"
+                    disabled={webStarting || !findCand('original')}
+                    title={findCand('original') ? undefined : '원곡 영상을 선택해 주세요'}
+                    onClick={() => void handleStartWebSong()}
+                    className="inline-flex items-center gap-2 rounded-xl bg-sky-500 px-5 py-2 text-xs font-bold text-slate-950 hover:bg-sky-400 disabled:opacity-40 transition shadow-md shadow-sky-500/20"
+                  >
+                    {webStarting ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Play className="h-4 w-4" />
+                    )}
+                    바로 시작
+                  </button>
+                </div>
               )}
             </div>
           )}
