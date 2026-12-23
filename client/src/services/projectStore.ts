@@ -4,7 +4,11 @@ const DB_NAME = 'lyriko';
 const PROJECTS = 'projects';
 const MEDIA = 'media';
 const MAX_PROJECTS = 50;
+const MAX_SING_ONLY = 30;
 const LOCAL_MEDIA_PREFIX = 'local_';
+
+// Songs opened just to sing are kept so they reopen quickly, but they are not the user's work.
+export type StoredProject = KaraokeProject & { singOnly?: boolean };
 
 export type SavedProjectSummary = Pick<
   KaraokeProject,
@@ -46,35 +50,37 @@ async function run<T>(
   });
 }
 
-async function readAll(): Promise<KaraokeProject[]> {
-  const all = (await run(PROJECTS, 'readonly', (s) => s.getAll())) as KaraokeProject[];
+async function readAll(): Promise<StoredProject[]> {
+  const all = (await run(PROJECTS, 'readonly', (s) => s.getAll())) as StoredProject[];
   return all.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-export async function saveLocalProject(project: KaraokeProject): Promise<void> {
+export async function saveLocalProject(project: StoredProject): Promise<void> {
   await run(PROJECTS, 'readwrite', (s) =>
     s.put({ ...project, updatedAt: new Date().toISOString() })
   );
 }
 
-export async function loadLatestLocalProject(): Promise<KaraokeProject | null> {
-  return (await readAll())[0] ?? null;
+export async function loadLatestLocalProject(): Promise<StoredProject | null> {
+  return (await readAll()).find((p) => !p.singOnly) ?? null;
 }
 
-export async function loadLocalProject(id: string): Promise<KaraokeProject | null> {
-  return ((await run(PROJECTS, 'readonly', (s) => s.get(id))) as KaraokeProject) ?? null;
+export async function loadLocalProject(id: string): Promise<StoredProject | null> {
+  return ((await run(PROJECTS, 'readonly', (s) => s.get(id))) as StoredProject) ?? null;
 }
 
 export async function listLocalProjects(): Promise<SavedProjectSummary[]> {
-  return (await readAll()).map((p) => ({
-    id: p.id,
-    title: p.title,
-    artist: p.artist,
-    updatedAt: p.updatedAt,
-    duration: p.duration,
-    lineCount: p.lines.length,
-    artworkUrl: p.settings.albumArtUrl,
-  }));
+  return (await readAll())
+    .filter((p) => !p.singOnly)
+    .map((p) => ({
+      id: p.id,
+      title: p.title,
+      artist: p.artist,
+      updatedAt: p.updatedAt,
+      duration: p.duration,
+      lineCount: p.lines.length,
+      artworkUrl: p.settings.albumArtUrl,
+    }));
 }
 
 export async function deleteLocalProject(id: string): Promise<void> {
@@ -99,8 +105,14 @@ export async function loadLocalMediaUrl(id: string): Promise<string | null> {
 // Called once at startup, before any new background can be added, so nothing in use is unreferenced.
 export async function pruneLocalStore(): Promise<void> {
   const projects = await readAll();
-  for (const old of projects.slice(MAX_PROJECTS)) await deleteLocalProject(old.id);
-  const used = new Set(projects.slice(0, MAX_PROJECTS).map((p) => p.settings.bgFileId));
+  const kept = [
+    ...projects.filter((p) => !p.singOnly).slice(0, MAX_PROJECTS),
+    ...projects.filter((p) => p.singOnly).slice(0, MAX_SING_ONLY),
+  ];
+  for (const old of projects) {
+    if (!kept.includes(old)) await deleteLocalProject(old.id);
+  }
+  const used = new Set(kept.map((p) => p.settings.bgFileId));
   const mediaIds = (await run(MEDIA, 'readonly', (s) => s.getAllKeys())) as string[];
   for (const id of mediaIds) {
     if (!used.has(id)) await run(MEDIA, 'readwrite', (s) => s.delete(id));

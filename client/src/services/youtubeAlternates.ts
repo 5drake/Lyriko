@@ -38,7 +38,7 @@ const BACKING_TRACK_RE =
 const OTHER_VERSION_RE =
   /on\s*vocal|オン・?ボーカル|ボーカル入り|歌付き|歌ってみた|歌いました|cover|커버|\blive\b|라이브|acoustic|slowed|nightcore|sped\s*up|remix|piano|ピアノ|피아노|guitar|ギター|기타|drum|ドラム|[+＋−－-]\d{1,2}(?=\s*(?:key|キー|키|半音|[】\])）]|$))|キー変更/i;
 
-function normalizeTitle(text: string): string {
+export function normalizeTitle(text: string): string {
   return text
     .normalize('NFKC')
     .toLowerCase()

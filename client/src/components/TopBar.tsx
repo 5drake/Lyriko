@@ -10,7 +10,11 @@ import {
 } from 'lucide-react';
 import type { WorkerHealthResponse } from '@shared/types';
 
+export type UiMode = 'sing' | 'edit';
+
 interface TopBarProps {
+  mode: UiMode;
+  onChangeMode: (mode: UiMode) => void;
   uiTheme: 'light' | 'dark';
   isMobile?: boolean;
   songTitle?: string;
@@ -35,6 +39,8 @@ function formatShortGpuName(name?: string): string {
 }
 
 export function TopBar({
+  mode,
+  onChangeMode,
   uiTheme,
   isMobile = false,
   songTitle,
@@ -50,6 +56,7 @@ export function TopBar({
   onOpenWorkerModal,
   onOpenSettings,
 }: TopBarProps) {
+  const editing = !isMobile && mode === 'edit';
   const gpuShort = formatShortGpuName(workerHealth?.gpu?.name);
   const workerBadgeText = workerChecking
     ? '워커 확인 중...'
@@ -68,31 +75,55 @@ export function TopBar({
           </div>
           <div className="flex items-center gap-1.5 tracking-tight whitespace-nowrap">
             <span className="text-[15px] font-extrabold text-white">Lyriko</span>
-            {isMobile && (
-              <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
-                노래방
-              </span>
-            )}
           </div>
         </div>
 
-        {/* High-Visibility Unified Pop-up Hub Launcher */}
-        <div className="flex items-center shrink-0">
-          <button
-            type="button"
-            data-tour="topbar-song-search"
-            onClick={onOpenSongSearch}
-            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-sky-400/35 bg-sky-500/15 ${
-              isMobile ? 'px-2.5 py-1.5' : 'px-3 py-1.5'
-            } text-xs font-semibold text-sky-200 hover:bg-sky-500/25 hover:text-white transition shadow-sm shadow-sky-500/10`}
-            title="곡 검색 및 공유 라이브러리 팝업 열기"
+        {!isMobile && (
+          <div
+            role="group"
+            aria-label="화면 모드"
+            className="flex shrink-0 rounded-lg border border-white/[0.08] bg-black/35 p-0.5"
           >
-            <Search className="h-3.5 w-3.5 text-sky-300 shrink-0" />
-            <span>{isMobile ? '곡 선택' : '곡 검색 · 라이브러리'}</span>
-          </button>
-        </div>
+            {(
+              [
+                ['sing', '부르기'],
+                ['edit', '편집'],
+              ] as Array<[UiMode, string]>
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={mode === id}
+                onClick={() => onChangeMode(id)}
+                className={`rounded-md px-3.5 py-1 text-xs font-semibold transition ${
+                  mode === id
+                    ? 'bg-sky-500/20 text-sky-200'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
 
-        {!isMobile && songTitle && (
+        {/* High-Visibility Unified Pop-up Hub Launcher */}
+        {editing && (
+          <div className="flex items-center shrink-0">
+            <button
+              type="button"
+              data-tour="topbar-song-search"
+              onClick={onOpenSongSearch}
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-sky-400/35 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/25 hover:text-white transition shadow-sm shadow-sky-500/10"
+              title="곡 검색 및 공유 라이브러리 팝업 열기"
+            >
+              <Search className="h-3.5 w-3.5 text-sky-300 shrink-0" />
+              <span>곡 검색 · 라이브러리</span>
+            </button>
+          </div>
+        )}
+
+        {editing && songTitle && (
           <button
             type="button"
             onClick={onOpenSongSearch}
@@ -107,7 +138,7 @@ export function TopBar({
             )}
           </button>
         )}
-        {!isMobile && saveState !== 'none' && (
+        {editing && saveState !== 'none' && (
           <span
             role="status"
             className={`hidden shrink-0 whitespace-nowrap text-[11px] lg:inline ${
@@ -126,15 +157,17 @@ export function TopBar({
       <div className="flex items-center gap-1.5 shrink-0">
         {!isMobile && (
           <>
-            <button
-              type="button"
-              onClick={onOpenTour}
-              className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 text-xs font-medium text-sky-300 hover:bg-sky-500/15 hover:text-sky-200 transition"
-              title="처음 사용자 안내 튜토리얼 보기"
-            >
-              <HelpCircle className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden md:inline">사용법</span>
-            </button>
+            {editing && (
+              <button
+                type="button"
+                onClick={onOpenTour}
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 text-xs font-medium text-sky-300 hover:bg-sky-500/15 hover:text-sky-200 transition"
+                title="처음 사용자 안내 튜토리얼 보기"
+              >
+                <HelpCircle className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden md:inline">사용법</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -194,7 +227,7 @@ export function TopBar({
           <Settings className="h-4 w-4 text-slate-400 shrink-0" />
         </button>
 
-        {!isMobile && (
+        {editing && (
           <button
             type="button"
             data-tour="export-btn"

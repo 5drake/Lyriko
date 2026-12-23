@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
 import {
   AlertCircle,
   Headphones,
@@ -21,12 +21,8 @@ import {
   type KaraokeProject,
 } from '@shared/types';
 import { formatTime } from '@shared/timing';
-import {
-  renderKaraokeFrame,
-  STAGE_HEIGHT,
-  STAGE_WIDTH,
-  type RenderResources,
-} from '../engine/karaokeRenderer';
+import type { RenderResources } from '../engine/karaokeRenderer';
+import { StageCanvas } from './StageCanvas';
 
 export interface YoutubeTrackControls {
   slot: 'original' | 'mr' | 'karaoke';
@@ -56,7 +52,6 @@ interface StagePreviewProps {
   youtubeTrack?: YoutubeTrackControls | null;
   trackAttachStatus: string;
   onAttachTracks?: () => void;
-  mobileMode?: boolean;
   audioError: string;
   selectedLineId?: string | null;
   resources: RenderResources;
@@ -92,7 +87,6 @@ export function StagePreview({
   youtubeTrack,
   trackAttachStatus,
   onAttachTracks,
-  mobileMode = false,
   audioError,
   resources,
   onTogglePlay,
@@ -108,33 +102,7 @@ export function StagePreview({
   onChangeVolume,
   onOpenSongSearch,
 }: StagePreviewProps) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageBoxRef = useRef<HTMLDivElement | null>(null);
-
-  // Render frame whenever project/time/resources update
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    renderKaraokeFrame(ctx, project, currentTime, resources);
-  }, [project, currentTime, resources]);
-
-  // Ensure re-render once Google Fonts finish loading
-  useEffect(() => {
-    let alive = true;
-    document.fonts.ready.then(() => {
-      if (!alive) return;
-      const canvas = canvasRef.current;
-      const ctx = canvas?.getContext('2d');
-      if (ctx) {
-        renderKaraokeFrame(ctx, project, currentTime, resources);
-      }
-    });
-    return () => {
-      alive = false;
-    };
-  }, [project, currentTime, resources]);
 
   const toggleFullscreen = () => {
     const el = stageBoxRef.current;
@@ -239,83 +207,49 @@ export function StagePreview({
         className="group relative w-full overflow-hidden rounded-xl border border-white/[0.08] bg-black aspect-video flex items-center justify-center cursor-pointer select-none"
         title="클릭: 재생 / 일시정지 (Space)"
       >
-        <canvas
-          ref={canvasRef}
-          width={STAGE_WIDTH}
-          height={STAGE_HEIGHT}
-          className="h-full w-full object-contain"
-        />
-        {!mobileMode && (
-          <div className="pointer-events-none absolute bottom-2.5 left-1/2 -translate-x-1/2 rounded-full border border-white/10 bg-black/75 px-3 py-1 text-[10.5px] text-slate-200 opacity-0 group-hover:opacity-100 transition-opacity backdrop-blur-sm whitespace-nowrap">
-            클릭 · Space 재생/정지 &nbsp;|&nbsp; ← / → 5초 &nbsp;|&nbsp; , / . 1프레임
-          </div>
-        )}
+        <StageCanvas project={project} time={currentTime} resources={resources} />
+        <div className="pointer-events-none absolute bottom-2.5 left-1/2 -translate-x-1/2 rounded-full border border-white/10 bg-black/75 px-3 py-1 text-[10.5px] text-slate-200 opacity-0 group-hover:opacity-100 transition-opacity backdrop-blur-sm whitespace-nowrap">
+          클릭 · Space 재생/정지 &nbsp;|&nbsp; ← / → 5초 &nbsp;|&nbsp; , / . 1프레임
+        </div>
       </div>
 
       {/* Unified Media Dock: Transport + Interactive Progress + Mode / Key / Speed */}
       <div className="rounded-xl border border-white/[0.07] bg-[#0c111d] overflow-hidden divide-y divide-white/[0.06]">
         {/* Row 1: Transport & Full-Length Scrubber */}
-        {mobileMode ? (
-          <div className="flex flex-col gap-1.5 px-3 py-2">
-            <div className="flex items-center justify-between gap-2">
-              {renderTransportButtons()}
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => onChangeVolume(volume > 0 ? 0 : 0.25)}
-                  className="rounded-lg p-1.5 text-slate-400 hover:bg-white/[0.06] hover:text-white transition"
-                  title={volume === 0 ? '음소거 해제' : '음소거'}
-                >
-                  {volume === 0 ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-                </button>
-                <button
-                  type="button"
-                  onClick={toggleFullscreen}
-                  className="rounded-lg p-1.5 text-slate-400 hover:bg-white/[0.06] hover:text-white transition"
-                  title="전체 화면 미리보기"
-                >
-                  <Maximize2 className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-            {renderProgressScrubber('relative w-full h-6 flex items-center group')}
-          </div>
-        ) : (
-          <div className="flex items-center justify-between gap-3 px-3 py-2">
-            {renderTransportButtons()}
-            {renderProgressScrubber('relative flex-1 min-w-[110px] h-5 flex items-center group')}
-            <div className="flex items-center gap-2 shrink-0">
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onChangeVolume(volume > 0 ? 0 : 0.25)}
-                  className="text-slate-400 hover:text-white transition"
-                  title={volume === 0 ? '음소거 해제' : '음소거'}
-                >
-                  {volume === 0 ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-                </button>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={volume}
-                  onChange={(e) => onChangeVolume(Number(e.target.value))}
-                  className="w-16"
-                />
-              </div>
-
+        <div className="flex items-center justify-between gap-3 px-3 py-2">
+          {renderTransportButtons()}
+          {renderProgressScrubber('relative flex-1 min-w-[110px] h-5 flex items-center group')}
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={toggleFullscreen}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-white/[0.06] hover:text-white transition"
-                title="전체 화면 미리보기"
+                onClick={() => onChangeVolume(volume > 0 ? 0 : 0.25)}
+                className="text-slate-400 hover:text-white transition"
+                title={volume === 0 ? '음소거 해제' : '음소거'}
               >
-                <Maximize2 className="h-4 w-4" />
+                {volume === 0 ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
               </button>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={volume}
+                onChange={(e) => onChangeVolume(Number(e.target.value))}
+                className="w-16"
+              />
             </div>
+
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-white/[0.06] hover:text-white transition"
+              title="전체 화면 미리보기"
+            >
+              <Maximize2 className="h-4 w-4" />
+            </button>
           </div>
-        )}
+        </div>
 
         {/* Row 2: Audio Mode · Key Transpose · Playback Speed */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
@@ -356,7 +290,7 @@ export function StagePreview({
               })}
             </div>
 
-            {!mobileMode && usingYoutubeFallback && (
+            {usingYoutubeFallback && (
               <span
                 className="text-[10px] px-1.5 py-0.5 rounded-md bg-rose-500/10 text-rose-300 border border-rose-400/25 whitespace-nowrap"
                 title="로컬 워커 없이 YouTube 스트리밍으로 재생 중 (키 ±6 · 파형 · MP4 저장은 로컬 워커 연결 시 지원)"
@@ -365,7 +299,7 @@ export function StagePreview({
               </span>
             )}
 
-            {!mobileMode && trackAttachStatus && (
+            {trackAttachStatus && (
               <span
                 role="status"
                 className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-sky-400/25 bg-sky-500/15 px-2 py-0.5 text-[11px] font-medium text-sky-300"
@@ -375,7 +309,7 @@ export function StagePreview({
               </span>
             )}
 
-            {!mobileMode && onAttachTracks && !trackAttachStatus && (
+            {onAttachTracks && !trackAttachStatus && (
               <button
                 type="button"
                 onClick={onAttachTracks}
@@ -386,8 +320,7 @@ export function StagePreview({
               </button>
             )}
 
-            {!mobileMode &&
-              normalizeAudioPlayMode(project.audioMode) === 'mr' &&
+            {normalizeAudioPlayMode(project.audioMode) === 'mr' &&
               !project.mrAudioFileId &&
               !project.mrYoutubeId && (
                 <button
@@ -400,8 +333,7 @@ export function StagePreview({
                 </button>
               )}
 
-            {!mobileMode &&
-              normalizeAudioPlayMode(project.audioMode) === 'karaoke' &&
+            {normalizeAudioPlayMode(project.audioMode) === 'karaoke' &&
               !project.karaokeAudioFileId &&
               !project.karaokeYoutubeId && (
                 <button
@@ -426,7 +358,7 @@ export function StagePreview({
 
           {/* Connected Key Transpose & Playback Speed Steppers */}
           <div className="flex items-center gap-2 shrink-0">
-            {!mobileMode && (() => {
+            {(() => {
               const isOriginalMode =
                 normalizeAudioPlayMode(project.audioMode) === 'original';
               const isKeyDisabled = isOriginalMode || Boolean(usingYoutubeFallback);
@@ -498,7 +430,7 @@ export function StagePreview({
               );
             })()}
 
-            {!mobileMode && <span className="h-4 w-px bg-white/[0.08]" />}
+            <span className="h-4 w-px bg-white/[0.08]" />
 
             <div className="flex items-center gap-1">
               <span className="text-[11px] font-medium text-slate-400">배속</span>
@@ -542,7 +474,7 @@ export function StagePreview({
 
         {youtubeTrack &&
           (youtubeTrack.status !== 'ok' ||
-            (!mobileMode && youtubeTrack.slot !== 'original')) && (
+            youtubeTrack.slot !== 'original') && (
             <div
               role="status"
               className="flex flex-wrap items-center gap-2 bg-white/[0.015] px-3 py-1.5 text-[11px]"
@@ -592,8 +524,7 @@ export function StagePreview({
                 </a>
               )}
 
-              {!mobileMode &&
-                (youtubeTrack.status === 'ok' || youtubeTrack.status === 'replaced') && (
+              {(youtubeTrack.status === 'ok' || youtubeTrack.status === 'replaced') && (
                   <span className="inline-flex items-center gap-1">
                     <span className="mr-0.5 font-medium text-emerald-300">
                       {SLOT_LABEL[youtubeTrack.slot]} 싱크
@@ -634,7 +565,6 @@ export function StagePreview({
 
         {/* Row 3: Active Track Sync Adjustment Strip */}
         {(() => {
-          if (mobileMode) return null;
           const normMode = normalizeAudioPlayMode(project.audioMode);
           const usingKaraokeSlot =
             normMode === 'karaoke' && Boolean(project.karaokeAudioFileId);

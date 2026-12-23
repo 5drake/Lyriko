@@ -381,7 +381,14 @@ async function callYoutubeSearchEdge<T>(params: URLSearchParams): Promise<T> {
       headers: supabaseHeaders(creds),
       signal: AbortSignal.timeout(9000),
     }
-  );
+  ).catch((err: unknown) => {
+    if (err instanceof Error && err.name === 'TimeoutError') {
+      throw new Error(
+        'YouTube 검색이 너무 오래 걸립니다. 가수 이름을 함께 넣거나 YouTube 링크를 붙여넣어 주세요.'
+      );
+    }
+    throw err;
+  });
   return handleJson<T>(res);
 }
 
@@ -476,15 +483,19 @@ async function lookupYoutubeVideo(
   };
 }
 
-async function matchItunesSong(
+export function isYoutubeLink(text: string): boolean {
+  return Boolean(parseYoutubeVideoId(text));
+}
+
+export async function searchItunesSongs(
   term: string,
-  videoTitle: string
-): Promise<ResolvedSongInfo | null> {
+  limit: number
+): Promise<SongSuggestTrack[]> {
   const res = await fetch(
-    `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=song&limit=10&country=JP&lang=ja_jp`,
+    `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=song&limit=${limit}&country=JP&lang=ja_jp`,
     { signal: AbortSignal.timeout(5000) }
   );
-  if (!res.ok) return null;
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const { results = [] } = (await res.json()) as {
     results?: Array<{
       trackName?: string;
@@ -493,17 +504,36 @@ async function matchItunesSong(
       artworkUrl100?: string;
     }>;
   };
-  const haystack = videoTitle.toLowerCase();
-  const hit = results.find(
-    (r) => r.trackName && r.artistName && haystack.includes(r.trackName.toLowerCase())
+  return results.flatMap(({ trackName, artistName, trackTimeMillis = 0, artworkUrl100 }) =>
+    trackName && artistName
+      ? [
+          {
+            trackName,
+            artistName,
+            duration: Math.round(trackTimeMillis / 1000),
+            artworkUrl: artworkUrl100,
+            query: `${trackName} ${artistName}`,
+          },
+        ]
+      : []
   );
-  if (!hit?.trackName || !hit.artistName) return null;
+}
+
+async function matchItunesSong(
+  term: string,
+  videoTitle: string
+): Promise<ResolvedSongInfo | null> {
+  const haystack = videoTitle.toLowerCase();
+  const hit = (await searchItunesSongs(term, 10)).find((t) =>
+    haystack.includes(t.trackName.toLowerCase())
+  );
+  if (!hit) return null;
   return {
     title: hit.trackName,
     artist: hit.artistName,
-    duration: Math.round((hit.trackTimeMillis ?? 0) / 1000),
-    artworkUrl: hit.artworkUrl100,
-    canonicalQuery: `${hit.trackName} ${hit.artistName}`,
+    duration: hit.duration,
+    artworkUrl: hit.artworkUrl,
+    canonicalQuery: hit.query,
   };
 }
 

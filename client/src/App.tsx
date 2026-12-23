@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Library, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import {
   createDefaultProject,
   normalizeAudioPlayMode,
@@ -18,6 +18,7 @@ import {
   importYoutubeWithProgress,
   prepareProcessedAudioApi,
   searchLyricsOnline,
+  searchYoutubeTracksApi,
   translateLyricsSmart,
   type YoutubeImportResult,
   type YoutubeSearchCandidate,
@@ -26,7 +27,6 @@ import { ExportModal } from './components/ExportModal';
 import { LeftSidebar } from './components/LeftSidebar';
 import { LyricInspector } from './components/LyricInspector';
 import { LyricsInputModal } from './components/LyricsInputModal';
-import { MobileLyricsView } from './components/MobileLyricsView';
 import {
   OnboardingTour,
   TOUR_STORAGE_KEY,
@@ -36,12 +36,14 @@ import {
   type UiFontSizeMode,
   type UiThemeMode,
 } from './components/SettingsModal';
-import { StagePreview } from './components/StagePreview';
+import { SingView } from './components/SingView';
+import { StagePreview, type YoutubeTrackControls } from './components/StagePreview';
 import { SongLibraryModal } from './components/SongLibraryModal';
 import { Timeline } from './components/Timeline';
-import { TopBar } from './components/TopBar';
+import { TopBar, type UiMode } from './components/TopBar';
 import { WorkerStatusModal } from './components/WorkerStatusModal';
 import type { WebSongPick } from './components/YoutubeSongSearchPanel';
+import { useSingSession } from './hooks/useSingSession';
 import type { RenderResources } from './engine/karaokeRenderer';
 import { analyzeAudioSpectrum } from './engine/spectrumAnalyzer';
 import { isUnplayableVideoError, YoutubeFallbackController } from './engine/youtubeIframeAudio';
@@ -62,7 +64,16 @@ import {
   loadLocalProject,
   pruneLocalStore,
   saveLocalProject,
+  type StoredProject,
 } from './services/projectStore';
+import {
+  loadSingSync,
+  loadSingTrack,
+  saveSingSync,
+  saveSingTrack,
+  type SingSong,
+  type SingTrack,
+} from './services/singList';
 import {
   findYoutubeAlternates,
   loadYoutubeAlternates,
@@ -73,6 +84,8 @@ import { isWorkerOnline, probeWorkerHealth, workerUrl } from './workerClient';
 
 const UI_THEME_KEY = 'utakana_ui_theme_v1';
 const UI_FONT_SIZE_KEY = 'utakana_ui_font_size_v1';
+const UI_MODE_KEY = 'lyriko_ui_mode_v1';
+const YOUTUBE_RATES = [0.5, 0.75, 1, 1.25, 1.5];
 const FRAME_STEP_FPS = 30;
 const FRAME_STEP_SEC = 1 / FRAME_STEP_FPS;
 const SCRUB_BLIP_SEC = 0.068;
@@ -86,6 +99,37 @@ function newProjectId(): string {
 
 function youtubeWatchUrl(videoId: string): string {
   return `https://www.youtube.com/watch?v=${videoId}`;
+}
+
+interface OpenSongOptions {
+  revId?: string;
+  track?: SingTrack;
+  isCurrent?: () => boolean;
+}
+
+function availableTrack(
+  song: Pick<KaraokeProject, 'mrYoutubeId' | 'karaokeYoutubeId'>,
+  wanted?: SingTrack
+): SingTrack {
+  if (wanted === 'mr' && song.mrYoutubeId) return 'mr';
+  if (wanted === 'karaoke' && song.karaokeYoutubeId) return 'karaoke';
+  return 'original';
+}
+
+async function findWebSong(song: SingSong): Promise<WebSongPick> {
+  const res = await searchYoutubeTracksApi(`${song.title} ${song.artist}`, {
+    title: song.title,
+    artist: song.artist,
+    duration: song.duration,
+  });
+  const { original, mr, karaoke } = res.recommended;
+  if (!original) throw new Error('재생할 영상을 찾지 못했습니다.');
+  return {
+    original,
+    mr,
+    karaoke,
+    resolvedSong: res.resolvedSong,
+  };
 }
 
 function clampOffset(offsetSec: number): number {
@@ -191,6 +235,15 @@ export default function App() {
       return 'large';
     }
   });
+  const [uiMode, setUiMode] = useState<UiMode>(() => {
+    try {
+      return window.localStorage.getItem(UI_MODE_KEY) === 'edit' ? 'edit' : 'sing';
+    } catch {
+      return 'sing';
+    }
+  });
+  const [singSync, setSingSync] = useState(loadSingSync);
+  const [autoplayNonce, setAutoplayNonce] = useState(0);
   const [libraryModalOpen, setLibraryModalOpen] = useState(false);
   const [lyricsInputOpen, setLyricsInputOpen] = useState(false);
   const [lyricsLoading, setLyricsLoading] = useState(false);
@@ -265,12 +318,17 @@ export default function App() {
   const ytCandidatesRef = useRef(new Map<string, YoutubeSearchCandidate[]>());
   const ytSearchingIdRef = useRef('');
   const attachTokenRef = useRef(0);
+  const onSongEndedRef = useRef<() => void>(() => {});
   const workerWasOnlineRef = useRef(false);
   const initialProbeRef = useRef<Promise<void> | null>(null);
   // Only songs the user has worked on are saved; songs merely opened to listen are not.
   const dirtyProjectIdRef = useRef('');
+  const singOnlyIdRef = useRef('');
   const pendingSaveRef = useRef<KaraokeProject | null>(null);
 
+  const singMode = isMobile || uiMode === 'sing';
+  const singModeRef = useRef(singMode);
+  singModeRef.current = singMode;
   const audioMode = normalizeAudioPlayMode(project.audioMode);
   const keyShift = Math.max(-6, Math.min(6, Math.round(project.keyShift ?? 0)));
   const mrSyncOffset = Math.max(-45, Math.min(45, Number(project.mrSyncOffset ?? 0)));
@@ -318,6 +376,7 @@ export default function App() {
   }, []);
 
   const markDirty = useCallback(() => {
+    singOnlyIdRef.current = '';
     dirtyProjectIdRef.current = projectRef.current.id;
   }, []);
 
@@ -325,7 +384,7 @@ export default function App() {
     const target = pendingSaveRef.current;
     if (!target) return;
     pendingSaveRef.current = null;
-    saveLocalProject(target).then(
+    saveLocalProject({ ...target, singOnly: singOnlyIdRef.current === target.id }).then(
       () => {
         if (dirtyProjectIdRef.current === target.id && !pendingSaveRef.current) {
           setSaveState('saved');
@@ -367,6 +426,7 @@ export default function App() {
     const next =
       updated.id === DEMO_PROJECT_ID ? { ...updated, id: newProjectId() } : updated;
     dirtyProjectIdRef.current = next.id;
+    singOnlyIdRef.current = '';
     const now = Date.now();
     const shouldCoalesce =
       undoStackRef.current.length > 0 && now - lastHistoryPushRef.current < 450;
@@ -478,7 +538,7 @@ export default function App() {
 
   const openSongSearchModal = useCallback(
     (initialQuery?: string) => {
-      setLibraryHubTab(isMobile && !initialQuery?.trim() ? 'library' : 'search');
+      setLibraryHubTab('search');
       setLibraryInitialPublish(false);
       if (initialQuery?.trim()) {
         setLibraryInitialQuery(initialQuery.trim());
@@ -488,7 +548,7 @@ export default function App() {
       }
       setLibraryModalOpen(true);
     },
-    [isMobile]
+    []
   );
 
   // Load demo project on initial mount so the user sees live karaoke styling immediately
@@ -976,6 +1036,9 @@ export default function App() {
     mrSyncOffset,
   ]);
   const usingYoutubeFallback = Boolean(activeYtTarget);
+  const hasSong =
+    project.id !== DEMO_PROJECT_ID &&
+    Boolean(project.youtubeVideoId || project.lines.length > 0 || hasAnyAudioTrack);
   const activeYtTargetRef = useRef(activeYtTarget);
   activeYtTargetRef.current = activeYtTarget;
   const ytAlternatesRef = useRef(ytAlternates);
@@ -1013,19 +1076,39 @@ export default function App() {
     }
     if (activeYtTargetRef.current?.sourceId !== sourceId) return;
 
-    const playable = candidates.filter((c) => !ytUnplayableRef.current.has(c.videoId));
+    const unplayable = ytUnplayableRef.current;
+    const playable = [{ videoId: sourceId, title: '' }, ...candidates].filter(
+      (c) => !unplayable.has(c.videoId)
+    );
     const next =
       playable[(playable.findIndex((c) => c.videoId === videoId) + 1) % playable.length];
-    if (!next) {
-      const stillPlayable = videoId !== sourceId && !ytUnplayableRef.current.has(videoId);
-      setYtBlocked(stillPlayable ? null : { sourceId, status: 'failed' });
-      if (stillPlayable) showToast('바꿀 수 있는 다른 영상이 없습니다');
-      else setIsPlaying(false);
+    if (!next && unplayable.has(videoId)) {
+      if (
+        singModeRef.current &&
+        slot !== 'original' &&
+        !unplayable.has(projectRef.current.youtubeVideoId ?? videoId)
+      ) {
+        setYtBlocked(null);
+        setProject((prev) => ({ ...prev, audioMode: 'original' }));
+        showToast(
+          `이 곡의 ${slot === 'mr' ? 'MR' : '노래방'} 영상은 재생할 수 없어 원곡으로 틉니다`,
+          { durationMs: 5000 }
+        );
+        return;
+      }
+      setYtBlocked({ sourceId, status: 'failed' });
+      setIsPlaying(false);
       return;
     }
     setYtBlocked(null);
-    if (next.videoId === videoId) {
+    if (!next || next.videoId === videoId) {
       showToast('바꿀 수 있는 다른 영상이 없습니다');
+      return;
+    }
+    if (next.videoId === sourceId) {
+      const { [sourceId]: _dropped, ...rest } = ytAlternatesRef.current;
+      setYtAlternates(rest);
+      saveYoutubeAlternates(rest);
       return;
     }
     setYtAlternates((prev) => ({
@@ -1033,6 +1116,13 @@ export default function App() {
       [sourceId]: { videoId: next.videoId, title: next.title, offsetSec: target.offsetSec },
     }));
   }, [showToast]);
+
+  const finishPlayback = useCallback(() => {
+    if (!isPlayingRef.current) return;
+    isPlayingRef.current = false;
+    setIsPlaying(false);
+    onSongEndedRef.current();
+  }, []);
 
   const handleYoutubeErrorRef = useRef<(code: number, msg: string) => void>(() => {});
   handleYoutubeErrorRef.current = (code, msg) => {
@@ -1099,7 +1189,7 @@ export default function App() {
             setYtDirectTapNeeded(false);
             ytControllerRef.current?.setInteractiveMode(false);
           } else if (state === 0) {
-            setIsPlaying(false);
+            finishPlayback();
           }
         },
         onError: (code, msg) => handleYoutubeErrorRef.current(code, msg),
@@ -1127,7 +1217,7 @@ export default function App() {
         playbackRateRef.current
       );
     }
-  }, [activeYtTarget, switchToAlternateVideo]);
+  }, [activeYtTarget, finishPlayback, switchToAlternateVideo]);
 
   // Sync audio playbackRate and volume across local <audio> and YouTube fallback
   useEffect(() => {
@@ -1177,7 +1267,7 @@ export default function App() {
           setCurrentTime(audio.currentTime);
         }
         if (audio.ended) {
-          setIsPlaying(false);
+          finishPlayback();
           return;
         }
       } else if (activeYtTarget && yt) {
@@ -1211,7 +1301,7 @@ export default function App() {
             }
             if (synced >= project.duration) {
               yt.pause();
-              setIsPlaying(false);
+              finishPlayback();
               return;
             }
           }
@@ -1219,21 +1309,27 @@ export default function App() {
       } else {
         const dt = ((now - lastFrameTsRef.current) / 1000) * playbackRate;
         lastFrameTsRef.current = now;
-        setCurrentTime((t) => {
-          const next = t + dt;
-          if (next >= project.duration) {
-            setIsPlaying(false);
-            return project.duration;
-          }
-          return next;
-        });
+        const next = Math.min(project.duration, currentTimeRef.current + dt);
+        currentTimeRef.current = next;
+        setCurrentTime(next);
+        if (next >= project.duration) {
+          finishPlayback();
+          return;
+        }
       }
       rafId = requestAnimationFrame(tick);
     };
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [isPlaying, playbackRate, hasAnyAudioTrack, activeYtTarget, project.duration]);
+  }, [
+    isPlaying,
+    playbackRate,
+    hasAnyAudioTrack,
+    activeYtTarget,
+    project.duration,
+    finishPlayback,
+  ]);
 
   // Keep background <video> synchronized with preview currentTime
   useEffect(() => {
@@ -1476,6 +1572,9 @@ export default function App() {
       forceApply?: boolean;
       autoTranslate?: boolean;
       autoAlign?: boolean;
+      // Lyric sites often carry the video title instead of the song title.
+      keepTitle?: boolean;
+      onLyrics?: () => void;
     }) => {
       const q = opts.query.trim();
       if (!q) return;
@@ -1498,9 +1597,12 @@ export default function App() {
         const linesBefore = projectRef.current.lines;
         if (results.length === 0) {
           setAiAlignStatus('자동 검색된 공식 가사가 없습니다.');
-          showToast('가사를 찾지 못했습니다. [가사 넣기]에서 직접 넣어 주세요.', {
-            durationMs: 5000,
-          });
+          showToast(
+            singModeRef.current
+              ? '가사를 찾지 못해 노래만 틉니다. 편집 모드에서 가사를 넣을 수 있습니다.'
+              : '가사를 찾지 못했습니다. [가사 넣기]에서 직접 넣어 주세요.',
+            { durationMs: 5000 }
+          );
           return;
         }
         const preferred = results.find((r) => r.hasSynced) ?? results[0];
@@ -1539,14 +1641,15 @@ export default function App() {
         let finalLines = lines;
         setProject((prev) => ({
           ...prev,
-          title: preferred.trackName || prev.title,
-          artist: preferred.artistName || prev.artist,
+          title: (!opts.keepTitle && preferred.trackName) || prev.title,
+          artist: (!opts.keepTitle && preferred.artistName) || prev.artist,
           duration: prev.audioFileId
             ? prev.duration
             : Math.max(prev.duration, preferred.duration || 240),
           lines,
         }));
         setSelectedLineId(lines[0]?.id ?? null);
+        opts.onLyrics?.();
 
         const targetVid = opts.youtubeVideoId || projectRef.current.youtubeVideoId;
         if (opts.autoTranslate) {
@@ -1636,18 +1739,47 @@ export default function App() {
         importYoutubeWithProgress(youtubeWatchUrl(videoId), 'audio', (job) => {
           if (isCurrent()) setTrackAttachStatus(`${label} 음원 연결 중 ${job.percent}%`);
         });
+      // Uploads that cannot be embedded often cannot be downloaded either.
+      const importBacking = async (slot: YoutubeSlot, sourceId: string, label: string) => {
+        const preferred = ytAlternatesRef.current[sourceId]?.videoId;
+        const tried = preferred ? [preferred, sourceId] : [sourceId];
+        for (const videoId of tried) {
+          const imported = await importTrack(videoId, label).catch(() => null);
+          if (imported || !isCurrent()) return imported;
+        }
+        const { title, artist, duration } = projectRef.current;
+        const candidates = await findYoutubeAlternates({
+          slot,
+          blockedVideoId: sourceId,
+          title,
+          artist,
+          duration,
+        }).catch(() => []);
+        for (const { videoId } of candidates.slice(0, 2)) {
+          if (!isCurrent()) return null;
+          const imported = await importTrack(videoId, label).catch(() => null);
+          if (imported) return imported;
+        }
+        return null;
+      };
       setTrackAttachStatus('음원 연결 준비 중');
       try {
         const original = await importTrack(song.youtubeVideoId, '원곡');
         const mr =
           isCurrent() && song.mrYoutubeId
-            ? await importTrack(song.mrYoutubeId, 'MR').catch(() => null)
+            ? await importBacking('mr', song.mrYoutubeId, 'MR')
             : null;
         const karaoke =
           isCurrent() && song.karaokeYoutubeId
-            ? await importTrack(song.karaokeYoutubeId, '노래방').catch(() => null)
+            ? await importBacking('karaoke', song.karaokeYoutubeId, '노래방')
             : null;
         if (!isCurrent()) return;
+
+        // Without its own file the current track would silently fall back to the original vocals.
+        const playing = activeYtTargetRef.current?.slot;
+        if ((playing === 'mr' && !mr) || (playing === 'karaoke' && !karaoke)) {
+          throw new Error('반주 음원을 내려받을 수 없습니다.');
+        }
 
         // Undo snapshots taken before this point must not drop the attached audio.
         const withTracks = (p: KaraokeProject): KaraokeProject => ({
@@ -1691,7 +1823,10 @@ export default function App() {
   );
 
   const restoreProject = useCallback(
-    async (saved: KaraokeProject) => {
+    async (
+      { singOnly, ...saved }: StoredProject,
+      { track, isCurrent }: OpenSongOptions = {}
+    ) => {
       const { bgFileId, bgType } = saved.settings;
       const uploadedAudioOnly = Boolean(saved.audioFileId && !saved.youtubeVideoId);
       if ((bgFileId && !isLocalMediaId(bgFileId)) || uploadedAudioOnly) {
@@ -1705,9 +1840,12 @@ export default function App() {
         ? workerUrl(`/api/media/${bgFileId}`)
         : null;
 
+      if (isCurrent && !isCurrent()) return;
       resetForNewSong();
+      singOnlyIdRef.current = singOnly ? saved.id : '';
       setProject({
         ...saved,
+        ...(track && { audioMode: availableTrack(saved, track) }),
         ...(uploadedAudioOnly && isWorkerOnline()
           ? {}
           : {
@@ -1738,24 +1876,32 @@ export default function App() {
     [attachYoutubeTracks, firstWorkerProbe, loadBackgroundMedia, resetForNewSong]
   );
 
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
+  const loadEditorStart = useCallback(
+    async (isCancelled: () => boolean = () => false) => {
       const latest = await loadLatestLocalProject().catch(() => null);
-      if (cancelled) return;
+      if (isCancelled()) return;
       if (latest) {
         await restoreProject(latest);
         showToast(`"${latest.title}" 작업을 이어서 불러왔습니다`, { durationMs: 4000 });
       } else {
         await loadDemo();
       }
-      await pruneLocalStore().catch(() => {});
+    },
+    [loadDemo, restoreProject, showToast]
+  );
+
+  const startsInEditorRef = useRef(!singMode);
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      if (startsInEditorRef.current) await loadEditorStart(() => cancelled);
+      if (!cancelled) await pruneLocalStore().catch(() => {});
     })();
     return () => {
       cancelled = true;
     };
     // Runs once on startup; every dependency is a stable callback.
-  }, [loadDemo, restoreProject, showToast]);
+  }, [loadEditorStart]);
 
   const handleOpenSavedProject = useCallback(
     async (id: string) => {
@@ -1810,6 +1956,7 @@ export default function App() {
       setTrackAttachStatus('');
       setLyricsLoading(false);
       dirtyProjectIdRef.current = projectId;
+      singOnlyIdRef.current = '';
       clearHistory();
       setProject((prev) => ({
         ...prev,
@@ -1965,6 +2112,55 @@ export default function App() {
     ]
   );
 
+  const openLibrarySong = useCallback(
+    async (videoId: string, { revId, track, isCurrent }: OpenSongOptions = {}) => {
+      const record = revId
+        ? await getLibraryRevisionDetail(videoId, revId)
+        : await getLibrarySongDetail(videoId);
+      if (!record || !record.lines.length) {
+        throw new Error('라이브러리에서 곡 데이터를 찾을 수 없습니다.');
+      }
+      if (isCurrent && !isCurrent()) return null;
+
+      resetForNewSong();
+      setProject((prev) => ({
+        ...prev,
+        id: newProjectId(),
+        title: record.title || prev.title,
+        artist: record.artist || prev.artist,
+        duration: record.duration > 0 ? record.duration : prev.duration,
+        youtubeVideoId: record.youtubeVideoId,
+        audioFileId: undefined,
+        audioFileName: undefined,
+        mrAudioFileId: undefined,
+        mrAudioFileName: undefined,
+        mrYoutubeId: record.mrYoutubeId,
+        mrSyncOffset: record.mrSyncOffset ?? 0,
+        karaokeAudioFileId: undefined,
+        karaokeAudioFileName: undefined,
+        karaokeYoutubeId: record.karaokeYoutubeId,
+        karaokeSyncOffset: record.karaokeSyncOffset ?? 0,
+        vocalFileId: undefined,
+        vocalFileName: undefined,
+        audioMode: availableTrack(record, track),
+        keyShift: 0,
+        pitchNotes: [],
+        lines: record.lines,
+        settings: {
+          ...prev.settings,
+          albumArtUrl:
+            record.artworkUrl || `https://i.ytimg.com/vi/${record.youtubeVideoId}/hqdefault.jpg`,
+        },
+      }));
+      setSelectedLineId(record.lines[0]?.id ?? null);
+      setAiAlignStatus(`라이브러리 로드 완료 · ${record.lines.length}소절`);
+      setLibraryModalOpen(false);
+      if (isWorkerOnline()) void attachYoutubeTracks(record);
+      return record;
+    },
+    [attachYoutubeTracks, resetForNewSong]
+  );
+
   const handleLoadLibrarySong = useCallback(
     async (song: Pick<LibrarySongSummary, 'youtubeVideoId' | 'title'>, revId?: string) => {
       if (libraryLoadingId) return;
@@ -1972,49 +2168,8 @@ export default function App() {
       setLibraryLoadStatus(`"${song.title}" 분석 데이터 불러오는 중...`);
       setAudioError('');
       try {
-        const record = revId
-          ? await getLibraryRevisionDetail(song.youtubeVideoId, revId)
-          : await getLibrarySongDetail(song.youtubeVideoId);
-        if (!record || !record.lines.length) {
-          throw new Error('라이브러리에서 곡 데이터를 찾을 수 없습니다.');
-        }
-
-        resetForNewSong();
-        setProject((prev) => ({
-          ...prev,
-          id: newProjectId(),
-          title: record.title || prev.title,
-          artist: record.artist || prev.artist,
-          duration: record.duration > 0 ? record.duration : prev.duration,
-          youtubeVideoId: record.youtubeVideoId,
-          audioFileId: undefined,
-          audioFileName: undefined,
-          mrAudioFileId: undefined,
-          mrAudioFileName: undefined,
-          mrYoutubeId: record.mrYoutubeId,
-          mrSyncOffset: record.mrSyncOffset ?? 0,
-          karaokeAudioFileId: undefined,
-          karaokeAudioFileName: undefined,
-          karaokeYoutubeId: record.karaokeYoutubeId,
-          karaokeSyncOffset: record.karaokeSyncOffset ?? 0,
-          vocalFileId: undefined,
-          vocalFileName: undefined,
-          audioMode: 'original',
-          keyShift: 0,
-          pitchNotes: [],
-          lines: record.lines,
-          settings: {
-            ...prev.settings,
-            albumArtUrl:
-              record.artworkUrl ||
-              `https://i.ytimg.com/vi/${record.youtubeVideoId}/hqdefault.jpg`,
-          },
-        }));
-        setSelectedLineId(record.lines[0]?.id ?? null);
-        setAiAlignStatus(`라이브러리 로드 완료 · ${record.lines.length}소절`);
-        setLibraryLoadStatus(`"${record.title}" 불러오기 완료!`);
-        setLibraryModalOpen(false);
-        if (isWorkerOnline()) void attachYoutubeTracks(record);
+        await openLibrarySong(song.youtubeVideoId, { revId });
+        setLibraryLoadStatus(`"${song.title}" 불러오기 완료!`);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         setLibraryLoadStatus(`라이브러리 로드 오류: ${msg}`);
@@ -2023,34 +2178,40 @@ export default function App() {
         setLibraryLoadingId(null);
       }
     },
-    [attachYoutubeTracks, libraryLoadingId, resetForNewSong]
+    [libraryLoadingId, openLibrarySong]
   );
 
-  const handleStartWebSong = useCallback(
-    async ({ original, mr, karaoke, resolvedSong }: WebSongPick) => {
+  const startWebSong = useCallback(
+    async (
+      { original, mr, karaoke, resolvedSong }: WebSongPick,
+      { track, isCurrent }: OpenSongOptions = {}
+    ) => {
       const shared = await getLibrarySongDetail(original.videoId);
+      if (isCurrent && !isCurrent()) return null;
       if (shared) {
-        await handleLoadLibrarySong(shared);
-        showToast('공유 라이브러리에 있는 곡이라 맞춰 둔 가사와 싱크를 불러왔습니다', {
-          durationMs: 5000,
-        });
-        return;
+        await openLibrarySong(original.videoId, { track, isCurrent });
+        return { shared, projectId: undefined, lyrics: Promise.resolve() };
       }
 
       resetForNewSong();
       const title = resolvedSong?.title || original.title;
       const artist = resolvedSong?.artist || original.channel;
       const id = newProjectId();
+      const tracks = {
+        youtubeVideoId: original.videoId,
+        mrYoutubeId: mr?.videoId,
+        karaokeYoutubeId: karaoke?.videoId,
+      };
       dirtyProjectIdRef.current = id;
+      singOnlyIdRef.current = track ? id : '';
       setProject((prev) => ({
         ...createDefaultProject(),
         id,
         title,
         artist,
         duration: original.duration,
-        youtubeVideoId: original.videoId,
-        mrYoutubeId: mr?.videoId,
-        karaokeYoutubeId: karaoke?.videoId,
+        ...tracks,
+        audioMode: availableTrack(tracks, track),
         settings: {
           ...prev.settings,
           albumArtUrl:
@@ -2060,18 +2221,96 @@ export default function App() {
       }));
       setSelectedLineId(null);
       setLibraryModalOpen(false);
-      void runAutoLyricsPipeline({
-        query: resolvedSong?.canonicalQuery || `${title} ${artist}`,
-        audioDuration: original.duration,
-        youtubeVideoId: original.videoId,
-        fallbackTitle: title,
-        fallbackArtist: artist,
-        forceApply: true,
-        autoTranslate: isWorkerOnline(),
+      if (track && isWorkerOnline()) void attachYoutubeTracks(tracks);
+      // Translation can take much longer than the lyrics, so singing does not wait for it.
+      const lyrics = new Promise<void>((resolve) => {
+        void runAutoLyricsPipeline({
+          query: resolvedSong?.canonicalQuery || `${title} ${artist}`,
+          audioDuration: original.duration,
+          youtubeVideoId: original.videoId,
+          fallbackTitle: title,
+          fallbackArtist: artist,
+          keepTitle: Boolean(resolvedSong),
+          forceApply: true,
+          autoTranslate: isWorkerOnline(),
+          onLyrics: resolve,
+        }).finally(resolve);
       });
+      return { shared: null, projectId: id, lyrics };
     },
-    [handleLoadLibrarySong, resetForNewSong, runAutoLyricsPipeline, showToast]
+    [attachYoutubeTracks, openLibrarySong, resetForNewSong, runAutoLyricsPipeline]
   );
+
+  const handleStartWebSong = useCallback(
+    async (pick: WebSongPick) => {
+      const started = await startWebSong(pick);
+      if (started?.shared) {
+        showToast('공유 라이브러리에 있는 곡이라 맞춰 둔 가사와 싱크를 불러왔습니다', {
+          durationMs: 5000,
+        });
+      }
+    },
+    [showToast, startWebSong]
+  );
+
+  const openSingSong = useCallback(
+    async (song: SingSong, isCurrent: () => boolean): Promise<SingSong | null> => {
+      const opts = { track: loadSingTrack(), isCurrent };
+      if (song.libraryId) {
+        return (await openLibrarySong(song.libraryId, opts)) ? song : null;
+      }
+      const saved = song.projectId ? await loadLocalProject(song.projectId) : null;
+      if (saved) {
+        await restoreProject(saved, opts);
+        return song;
+      }
+      const pick = song.pick ?? (await findWebSong(song));
+      const started = await startWebSong(pick, opts);
+      if (!started) return null;
+      if (started.shared) {
+        const { youtubeVideoId, title, artist, duration } = started.shared;
+        return { key: youtubeVideoId, libraryId: youtubeVideoId, title, artist, duration };
+      }
+      await started.lyrics;
+      return { ...song, videoId: pick.original.videoId, projectId: started.projectId };
+    },
+    [openLibrarySong, restoreProject, startWebSong]
+  );
+
+  const handleSingReady = useCallback(() => {
+    setPlaybackRate(1);
+    setAutoplayNonce((n) => n + 1);
+  }, []);
+  const handleSingError = useCallback(
+    (message: string) => showToast(message, { durationMs: 6000 }),
+    [showToast]
+  );
+  const singSession = useSingSession({
+    openSong: openSingSong,
+    onReady: handleSingReady,
+    onError: handleSingError,
+  });
+  onSongEndedRef.current = () => {
+    if (singModeRef.current) singSession.playNext();
+  };
+
+  const handleChangeMode = (mode: UiMode) => {
+    setUiMode(mode);
+    try {
+      window.localStorage.setItem(UI_MODE_KEY, mode);
+    } catch {
+      // ignore storage failure
+    }
+    if (mode === 'edit') {
+      singSession.cancel();
+      if (!hasSong) void loadEditorStart();
+    } else {
+      setMrSyncMonitorOriginal(false);
+    }
+  };
+
+  const singSyncKey = `${project.youtubeVideoId ?? project.id}:${audioMode}`;
+  useEffect(() => saveSingSync(singSync), [singSync]);
 
   const stopAudioScrub = useCallback(() => {
     if (scrubTimerRef.current !== null) {
@@ -2264,6 +2503,11 @@ export default function App() {
     playbackRate,
   ]);
 
+  useEffect(() => {
+    if (autoplayNonce > 0 && !isPlayingRef.current) handleTogglePlay();
+    // Only a new request may start playback, not a new handleTogglePlay.
+  }, [autoplayNonce]);
+
   const handleSeek = useCallback((time: number) => {
     const clamped = Math.max(0, Math.min(project.duration || 300, time));
     currentTimeRef.current = clamped;
@@ -2301,10 +2545,12 @@ export default function App() {
     [project.duration, handleSeek, playAudioScrubBlip]
   );
 
+  const tourVisible = tourOpen && !singMode;
+
   // Global keyboard shortcuts: Ctrl/Cmd+K (search), Ctrl/Cmd+Z/Y (undo/redo), Space (play/pause), ArrowLeft/Right seek, Comma/Period 1-frame scrub
   useEffect(() => {
     const anyModalOpen =
-      tourOpen ||
+      tourVisible ||
       libraryModalOpen ||
       settingsOpen ||
       workerOpen ||
@@ -2323,10 +2569,11 @@ export default function App() {
         const lower = e.key.toLowerCase();
         if (lower === 'k') {
           e.preventDefault();
-          openSongSearchModal();
+          if (singMode) document.getElementById('sing-search')?.focus();
+          else openSongSearchModal();
           return;
         }
-        if (isEditableTarget) return;
+        if (isEditableTarget || singMode) return;
         if (lower === 'z') {
           e.preventDefault();
           if (e.shiftKey) handleRedo();
@@ -2341,7 +2588,7 @@ export default function App() {
         return;
       }
 
-      if (e.altKey || isEditableTarget) return;
+      if (e.altKey || isEditableTarget || (singMode && !hasSong)) return;
       if (e.code === 'Space') {
         e.preventDefault();
         handleTogglePlay();
@@ -2359,7 +2606,9 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [
-    tourOpen,
+    tourVisible,
+    singMode,
+    hasSong,
     libraryModalOpen,
     settingsOpen,
     workerOpen,
@@ -2382,11 +2631,57 @@ export default function App() {
     [spectrum, bgImage, bgVideo]
   );
 
+  const youtubeTrack: YoutubeTrackControls | null = activeYtTarget && {
+    slot: activeYtTarget.slot,
+    sourceUrl: youtubeWatchUrl(activeYtTarget.sourceId),
+    offsetSec: activeYtTarget.offsetSec,
+    status:
+      ytBlocked?.sourceId === activeYtTarget.sourceId
+        ? ytBlocked.status
+        : activeYtTarget.alternateTitle
+        ? 'replaced'
+        : 'ok',
+    alternateTitle: activeYtTarget.alternateTitle,
+    onChangeOffset: handleChangeYoutubeOffset,
+    onTryAnother: () => void switchToAlternateVideo(),
+  };
+  const handleAttachTracks =
+    workerConnected && usingYoutubeFallback && project.youtubeVideoId
+      ? () => void attachYoutubeTracks(project)
+      : undefined;
+
+  // Track and key changes while listening are not edits worth saving.
+  const applyListeningChange = (change: (prev: KaraokeProject) => KaraokeProject) => {
+    const dirtyId = dirtyProjectIdRef.current;
+    const singOnlyId = singOnlyIdRef.current;
+    updateProjectWithHistory(change);
+    dirtyProjectIdRef.current = dirtyId;
+    singOnlyIdRef.current = singOnlyId;
+  };
+  const handleChangeAudioMode = (mode: AudioPlayMode) => {
+    if (mode === 'original') setMrSyncMonitorOriginal(false);
+    applyListeningChange((prev) => ({ ...prev, audioMode: mode }));
+  };
+  const handleChangeKeyShift = (nextShift: number) => {
+    applyListeningChange((prev) =>
+      (prev.audioMode ?? 'original') === 'original'
+        ? prev
+        : { ...prev, keyShift: Math.max(-6, Math.min(6, Math.round(nextShift))) }
+    );
+  };
+  const handleOpenTour = () => {
+    if (isMobile) return;
+    if (uiMode !== 'edit') handleChangeMode('edit');
+    setTourOpen(true);
+  };
+
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-[#070b14] text-slate-100">
       <audio ref={audioElRef} crossOrigin="anonymous" className="hidden" />
 
       <TopBar
+        mode={uiMode}
+        onChangeMode={handleChangeMode}
         uiTheme={uiTheme}
         isMobile={isMobile}
         songTitle={project.title}
@@ -2398,7 +2693,7 @@ export default function App() {
           setMrSyncMonitorOriginal(false);
           setExportOpen(true);
         }}
-        onOpenTour={() => setTourOpen(true)}
+        onOpenTour={handleOpenTour}
         onOpenSongSearch={() => openSongSearchModal()}
         workerHealth={workerHealth}
         workerChecking={workerChecking}
@@ -2411,159 +2706,144 @@ export default function App() {
       />
 
       <main className="flex flex-1 min-h-0 overflow-hidden">
-        {!isMobile && (
-          <LeftSidebar
-            project={project}
-            onUpdateProject={updateProjectWithHistory}
-            onBackgroundLoaded={handleBackgroundLoaded}
-          />
-        )}
-
-        <section
-          className={`flex flex-1 min-w-0 flex-col overflow-y-auto bg-[#070b14] ${
-            isMobile ? 'gap-2 p-2.5' : 'gap-2.5 p-3'
-          }`}
-        >
-          {isMobile && (
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#0c111d] px-3 py-2 shrink-0">
-              <div className="min-w-0">
-                <div className="truncate text-xs font-bold text-slate-100">
-                  {project.title || '제목 없음'}
-                </div>
-                {project.artist && (
-                  <div className="truncate text-[10.5px] text-slate-400">
-                    {project.artist}
-                  </div>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => openSongSearchModal()}
-                className="inline-flex items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 transition shrink-0"
-              >
-                <Library className="h-3 w-3 shrink-0" />
-                다른 곡
-              </button>
-            </div>
-          )}
-
-          <StagePreview
+        {singMode ? (
+          <SingView
+            isMobile={isMobile}
+            hasSong={hasSong}
             project={project}
             currentTime={currentTime}
+            lyricOffset={singSync[singSyncKey] ?? 0}
             isPlaying={isPlaying}
             playbackRate={playbackRate}
             volume={volume}
-            audioProcessing={audioProcessing}
-            aiAligning={aiAligning}
-            aiAlignStatus={aiAlignStatus}
-            mrSyncing={mrSyncing}
-            mrSyncStatus={mrSyncStatus}
-            mrSyncMonitorOriginal={mrSyncMonitorOriginal}
-            usingYoutubeFallback={usingYoutubeFallback}
-            youtubeTrack={
-              activeYtTarget && {
-                slot: activeYtTarget.slot,
-                sourceUrl: youtubeWatchUrl(activeYtTarget.sourceId),
-                offsetSec: activeYtTarget.offsetSec,
-                status:
-                  ytBlocked?.sourceId === activeYtTarget.sourceId
-                    ? ytBlocked.status
-                    : activeYtTarget.alternateTitle
-                    ? 'replaced'
-                    : 'ok',
-                alternateTitle: activeYtTarget.alternateTitle,
-                onChangeOffset: handleChangeYoutubeOffset,
-                onTryAnother: () => void switchToAlternateVideo(),
-              }
-            }
-            trackAttachStatus={trackAttachStatus}
-            onAttachTracks={
-              workerConnected && usingYoutubeFallback && project.youtubeVideoId
-                ? () => void attachYoutubeTracks(project)
-                : undefined
-            }
-            mobileMode={isMobile}
-            audioError={audioError}
-            selectedLineId={selectedLineId}
             resources={resources}
-            onTogglePlay={handleTogglePlay}
-            onChangeAudioMode={(mode) => {
-              if (mode === 'original') setMrSyncMonitorOriginal(false);
-              const dirtyId = dirtyProjectIdRef.current;
-              updateProjectWithHistory((prev) => ({ ...prev, audioMode: mode }));
-              // Switching tracks while listening is not an edit worth saving.
-              dirtyProjectIdRef.current = dirtyId;
-            }}
-            onChangeKeyShift={(nextShift) => {
-              updateProjectWithHistory((prev) => {
-                if ((prev.audioMode ?? 'original') === 'original') return prev;
-                const clamped = Math.max(-6, Math.min(6, Math.round(nextShift)));
-                return { ...prev, keyShift: clamped };
-              });
-            }}
-            onAutoSyncMr={(slot) => runAutoSyncMr(slot)}
-            onChangeMrSyncOffset={handleChangeMrSyncOffset}
-            onChangeKaraokeSyncOffset={handleChangeKaraokeSyncOffset}
-            onToggleMrSyncMonitor={() => setMrSyncMonitorOriginal((v) => !v)}
+            session={singSession}
+            libraryVersion={libraryVersion}
+            track={audioMode}
+            hasLocalAudio={hasAnyAudioTrack}
+            workerConnected={workerConnected}
+            youtubeTrack={youtubeTrack}
+            trackAttachStatus={trackAttachStatus}
+            audioProcessing={audioProcessing}
+            audioError={audioError}
             onClearAudioError={() => setAudioError('')}
+            onAttachTracks={handleAttachTracks}
+            onTogglePlay={handleTogglePlay}
+            onRestart={() => {
+              handleSeek(0);
+              setAutoplayNonce((n) => n + 1);
+            }}
             onSeek={handleSeek}
-            onChangeRate={setPlaybackRate}
+            onChangeTrack={(track) => {
+              saveSingTrack(track);
+              handleChangeAudioMode(track);
+            }}
+            onStepKey={(direction) => handleChangeKeyShift(keyShift + direction)}
+            onStepTempo={(direction) =>
+              setPlaybackRate((prev) => {
+                if (!usingYoutubeFallback) {
+                  return Math.max(0.5, Math.min(1.5, Number((prev + direction * 0.1).toFixed(2))));
+                }
+                // YouTube only plays at these speeds.
+                return (
+                  (direction > 0
+                    ? YOUTUBE_RATES.find((r) => r > prev + 0.01)
+                    : YOUTUBE_RATES.filter((r) => r < prev - 0.01).at(-1)) ?? prev
+                );
+              })
+            }
+            onStepSync={(direction) =>
+              setSingSync((prev) => ({
+                ...prev,
+                [singSyncKey]: Math.max(
+                  -30,
+                  Math.min(30, Number(((prev[singSyncKey] ?? 0) + direction * 0.1).toFixed(1)))
+                ),
+              }))
+            }
             onChangeVolume={setVolume}
-            onOpenSongSearch={() => openSongSearchModal()}
-            onUpdateProject={updateProjectWithHistory}
-            onSelectLine={setSelectedLineId}
+            onToggleStyleFlag={(key) =>
+              setProject((prev) => ({
+                ...prev,
+                settings: { ...prev.settings, [key]: !prev.settings[key] },
+              }))
+            }
           />
-
-          {isMobile ? (
-            <MobileLyricsView
+        ) : (
+          <>
+            <LeftSidebar
               project={project}
-              currentTime={currentTime}
-              isPlaying={isPlaying}
-              onSeek={handleSeek}
-              onToggleStyleFlag={(key) =>
-                setProject((prev) => ({
-                  ...prev,
-                  settings: {
-                    ...prev.settings,
-                    [key]: !prev.settings[key],
-                  },
-                }))
-              }
-              onOpenLibrary={() => openSongSearchModal()}
+              onUpdateProject={updateProjectWithHistory}
+              onBackgroundLoaded={handleBackgroundLoaded}
             />
-          ) : (
-            <Timeline
+
+            <section className="flex flex-1 min-w-0 flex-col gap-2.5 overflow-y-auto bg-[#070b14] p-3">
+              <StagePreview
+                project={project}
+                currentTime={currentTime}
+                isPlaying={isPlaying}
+                playbackRate={playbackRate}
+                volume={volume}
+                audioProcessing={audioProcessing}
+                aiAligning={aiAligning}
+                aiAlignStatus={aiAlignStatus}
+                mrSyncing={mrSyncing}
+                mrSyncStatus={mrSyncStatus}
+                mrSyncMonitorOriginal={mrSyncMonitorOriginal}
+                usingYoutubeFallback={usingYoutubeFallback}
+                youtubeTrack={youtubeTrack}
+                trackAttachStatus={trackAttachStatus}
+                onAttachTracks={handleAttachTracks}
+                audioError={audioError}
+                selectedLineId={selectedLineId}
+                resources={resources}
+                onTogglePlay={handleTogglePlay}
+                onChangeAudioMode={handleChangeAudioMode}
+                onChangeKeyShift={handleChangeKeyShift}
+                onAutoSyncMr={(slot) => runAutoSyncMr(slot)}
+                onChangeMrSyncOffset={handleChangeMrSyncOffset}
+                onChangeKaraokeSyncOffset={handleChangeKaraokeSyncOffset}
+                onToggleMrSyncMonitor={() => setMrSyncMonitorOriginal((v) => !v)}
+                onClearAudioError={() => setAudioError('')}
+                onSeek={handleSeek}
+                onChangeRate={setPlaybackRate}
+                onChangeVolume={setVolume}
+                onOpenSongSearch={() => openSongSearchModal()}
+                onUpdateProject={updateProjectWithHistory}
+                onSelectLine={setSelectedLineId}
+              />
+
+              <Timeline
+                project={project}
+                audioBuffer={audioBuffer}
+                currentTime={currentTime}
+                selectedLineId={selectedLineId}
+                uiTheme={uiTheme}
+                onSeek={handleSeek}
+                onSelectLine={setSelectedLineId}
+              />
+            </section>
+
+            <LyricInspector
               project={project}
-              audioBuffer={audioBuffer}
               currentTime={currentTime}
               selectedLineId={selectedLineId}
-              uiTheme={uiTheme}
-              onSeek={handleSeek}
+              isPlaying={isPlaying}
+              aiAligning={aiAligning}
+              aiAlignStatus={aiAlignStatus}
               onSelectLine={setSelectedLineId}
+              onSeek={handleSeek}
+              onUpdateProject={updateProjectWithHistory}
+              workerConnected={workerConnected}
+              lyricsLoading={lyricsLoading}
+              onOpenLyricsInput={() => setLyricsInputOpen(true)}
+              onRunAiLyricsAlign={() => runAiLyricsForcedAlign()}
+              onShiftAllLyrics={handleShiftAllLyrics}
+              onLineDeleted={() =>
+                showToast('소절을 삭제했습니다', { canUndoAction: true, durationMs: 4200 })
+              }
             />
-          )}
-        </section>
-
-        {!isMobile && (
-          <LyricInspector
-            project={project}
-            currentTime={currentTime}
-            selectedLineId={selectedLineId}
-            isPlaying={isPlaying}
-            aiAligning={aiAligning}
-            aiAlignStatus={aiAlignStatus}
-            onSelectLine={setSelectedLineId}
-            onSeek={handleSeek}
-            onUpdateProject={updateProjectWithHistory}
-            workerConnected={workerConnected}
-            lyricsLoading={lyricsLoading}
-            onOpenLyricsInput={() => setLyricsInputOpen(true)}
-            onRunAiLyricsAlign={() => runAiLyricsForcedAlign()}
-            onShiftAllLyrics={handleShiftAllLyrics}
-            onLineDeleted={() =>
-              showToast('소절을 삭제했습니다', { canUndoAction: true, durationMs: 4200 })
-            }
-          />
+          </>
         )}
       </main>
 
@@ -2636,7 +2916,7 @@ export default function App() {
         uiFontSize={uiFontSize}
         onChangeTheme={setUiTheme}
         onChangeFontSize={setUiFontSize}
-        onOpenTour={() => setTourOpen(true)}
+        onOpenTour={handleOpenTour}
         onOpenWorkerModal={() => {
           setWorkerOpen(true);
           void refreshWorkerHealth();
@@ -2645,7 +2925,7 @@ export default function App() {
       />
 
       <OnboardingTour
-        open={!isMobile && tourOpen}
+        open={tourVisible}
         onClose={() => {
           try {
             window.localStorage.setItem(TOUR_STORAGE_KEY, '1');
@@ -2679,7 +2959,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 rounded-xl border border-white/[0.14] bg-[#0d1322] px-3.5 py-2 text-xs text-slate-100 shadow-xl backdrop-blur-md"
+          className="fixed bottom-20 left-1/2 z-50 flex w-max max-w-[calc(100vw-24px)] -translate-x-1/2 items-center gap-2.5 rounded-xl border lg:bottom-4 border-white/[0.14] bg-[#0d1322] px-3.5 py-2 text-xs text-slate-100 shadow-xl backdrop-blur-md"
         >
           <span>{toast.message}</span>
           {toast.canUndoAction && (
