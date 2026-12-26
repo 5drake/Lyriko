@@ -1,7 +1,13 @@
 import { katakanaToKorean, katakanaToMmsRomaji } from '@shared/jpPronunciation';
 import { toHiragana } from '@shared/timing';
 import { ARTIST_ALIASES, TITLE_ALIASES } from './songAliases';
-import { normalizeTitle } from './youtubeAlternates';
+
+export function normalizeTitle(text: string): string {
+  return text
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, '');
+}
 
 const KANJI_RE = /[\u3400-\u9fff々]/;
 const HANGUL_RE = /[가-힣]/;
@@ -262,4 +268,148 @@ export function findSongs<T extends SongNames>(songs: T[], query: string): T[] {
     .filter((hit) => hit.score > 0)
     .sort((a, b) => b.score - a.score || a.index - b.index)
     .map((hit) => hit.song);
+}
+
+function artistVariantNames(artist: string): string[] {
+  const lead = leadArtist(artist);
+  const raw = normalizeTitle(artist);
+  const leadRaw = normalizeTitle(lead);
+  const tokens = extractSoundTokens(`${artist} ${lead}`);
+  const names = [artist, ...(lead && lead !== artist ? [lead] : [])];
+  for (const [key, aliases] of Object.entries(ARTIST_ALIASES)) {
+    const direct =
+      raw.includes(key) ||
+      leadRaw.includes(key) ||
+      aliases.some((alias) => {
+        const aRaw = normalizeTitle(alias);
+        return Boolean(aRaw) && (raw.includes(aRaw) || leadRaw.includes(aRaw));
+      });
+    const phonetic =
+      !direct && aliases.some((alias) => soundVariantMatches(alias, tokens, 2));
+    if (direct || phonetic) {
+      names.push(key, ...aliases);
+    }
+  }
+  return [...new Set(names.filter(Boolean))];
+}
+
+function extractSoundTokens(text: string): { chunks: Set<string>; words: Set<string> } {
+  const chunks = new Set<string>();
+  const words = new Set<string>();
+  const runs = text.normalize('NFKC').match(/[A-Za-z0-9가-힣\u3041-\u3096\u30a1-\u30fa\u30fc'& .-]+/g) ?? [];
+  for (const run of runs) {
+    const whole = soundKey(run);
+    if (whole) {
+      chunks.add(whole.exact);
+      chunks.add(whole.loose);
+    }
+    for (const part of run.split(/[\s.&'-]+/)) {
+      const k = soundKey(part);
+      if (k) {
+        words.add(k.exact);
+        words.add(k.loose);
+      }
+    }
+  }
+  return { chunks, words };
+}
+
+function soundVariantMatches(
+  variant: string,
+  tokens: { chunks: Set<string>; words: Set<string> },
+  minLen: number
+): boolean {
+  const whole = soundKey(variant);
+  if (whole && whole.loose.length >= minLen) {
+    if (tokens.chunks.has(whole.exact) || tokens.chunks.has(whole.loose)) return true;
+    if (tokens.words.has(whole.exact) || tokens.words.has(whole.loose)) return true;
+  }
+  const parts = variant.trim().split(/\s+/).filter(Boolean);
+  if (parts.length < 2) return false;
+  const partKeys = parts.map((p) => soundKey(p));
+  if (partKeys.some((k) => !k || k.loose.length < 2)) return false;
+  return partKeys.every((k) => k !== null && (tokens.words.has(k.exact) || tokens.words.has(k.loose)));
+}
+
+export function artistsMatch(a: string, b: string): boolean {
+  const aNames = artistVariantNames(a);
+  const bNames = artistVariantNames(b);
+  const aRaw = aNames.map(normalizeTitle).filter(Boolean);
+  const bRaw = bNames.map(normalizeTitle).filter(Boolean);
+  for (const x of aRaw) {
+    for (const y of bRaw) {
+      if (x === y) return true;
+      if (Math.min(x.length, y.length) >= 2 && (x.includes(y) || y.includes(x))) return true;
+    }
+  }
+  const bTokens = extractSoundTokens(bNames.join(' '));
+  if (aNames.some((name) => soundVariantMatches(name, bTokens, 2))) return true;
+  const aTokens = extractSoundTokens(aNames.join(' '));
+  return bNames.some((name) => soundVariantMatches(name, aTokens, 2));
+}
+
+export interface VideoSongMatch {
+  titleMatched: boolean;
+  artistMatched: boolean;
+  titleExact: boolean;
+  titleNormLen: number;
+}
+
+export function matchSongInVideo(
+  song: SongNames,
+  videoTitle: string,
+  cleanedTitle: string,
+  videoChannel: string
+): VideoSongMatch {
+  const fields = songFields(song);
+  const baseNorm = normalizeTitle(baseTitle(song.title));
+  const titleNorm = normalizeTitle(videoTitle);
+  const cleanNorm = normalizeTitle(cleanedTitle);
+  const channelNorm = normalizeTitle(videoChannel);
+  const titleTokens = extractSoundTokens(videoTitle);
+  const artistTokens = extractSoundTokens(`${videoTitle} ${videoChannel}`);
+
+  const titleWordSet = new Set(
+    videoTitle
+      .normalize('NFKC')
+      .split(/[\s/\-–—|｜「」『』()（）[\]【】]+/)
+      .map(normalizeTitle)
+      .filter(Boolean)
+  );
+  const titleMatched =
+    fields.title.raw.some((r) =>
+      r.length >= 2 ? titleNorm.includes(r) : Boolean(r) && (titleNorm === r || titleWordSet.has(r))
+    ) ||
+    fields.title.keys.some(
+      (k) =>
+        k.loose.length >= 3 &&
+        (titleTokens.chunks.has(k.exact) ||
+          titleTokens.chunks.has(k.loose) ||
+          titleTokens.words.has(k.exact) ||
+          titleTokens.words.has(k.loose))
+    );
+  const titleExact =
+    Boolean(cleanNorm) && fields.title.raw.some((r) => Boolean(r) && r === cleanNorm);
+
+  const artistNames = artistVariantNames(song.artist);
+  const artistMatched = artistNames.some((name) => {
+    const raw = normalizeTitle(name);
+    if (!raw) return false;
+    if (raw.length >= 2) {
+      if (titleNorm.includes(raw)) return true;
+      if (channelNorm && (channelNorm.includes(raw) || (channelNorm.length >= 2 && raw.includes(channelNorm)))) {
+        return true;
+      }
+    } else if (titleWordSet.has(raw) || channelNorm === raw) {
+      return true;
+    }
+    return soundVariantMatches(name, artistTokens, 2);
+  });
+
+  return {
+    titleMatched,
+    artistMatched,
+    titleExact,
+    titleNormLen: baseNorm.length,
+  };
 }

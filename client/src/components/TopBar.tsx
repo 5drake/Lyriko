@@ -68,7 +68,7 @@ export function TopBar({
           >
             {(
               [
-                ['sing', '부르기'],
+                ['sing', '노래방'],
                 ['edit', '편집'],
               ] as Array<[UiMode, string]>
             ).map(([id, label]) => (

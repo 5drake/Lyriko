@@ -75,6 +75,8 @@ interface SongLibraryModalProps {
       autoTranslate?: boolean;
       autoAlign?: boolean;
       searchQueryOverride?: string;
+      titleOverride?: string;
+      artistOverride?: string;
       forceApplyLyrics?: boolean;
       initialKeyShift?: number;
       artworkUrl?: string;

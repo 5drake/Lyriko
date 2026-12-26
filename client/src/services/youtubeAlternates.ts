@@ -1,4 +1,7 @@
 import { searchYoutubeTracksApi, type YoutubeSearchCandidate } from '../api';
+import { normalizeTitle } from './songMatch';
+
+export { normalizeTitle };
 
 const STORAGE_KEY = 'lyriko_yt_alternates_v1';
 const MAX_ENTRIES = 200;
@@ -37,13 +40,6 @@ const BACKING_TRACK_RE =
   /off\s*vocal|instrumental|\binst\b|\bmr\b|반주|노래방|karaoke|カラオケ|ニコカラ|minus\s*one/i;
 const OTHER_VERSION_RE =
   /on\s*vocal|オン・?ボーカル|ボーカル入り|歌付き|歌ってみた|歌いました|cover|커버|\blive\b|라이브|acoustic|slowed|nightcore|sped\s*up|remix|piano|ピアノ|피아노|guitar|ギター|기타|drum|ドラム|[+＋−－-]\d{1,2}(?=\s*(?:key|キー|키|半音|[】\])）]|$))|キー変更/i;
-
-export function normalizeTitle(text: string): string {
-  return text
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]/gu, '');
-}
 
 function isSameVersion(
   candidate: YoutubeSearchCandidate,

@@ -1,16 +1,10 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
   Loader2,
   Maximize2,
-  Minus,
-  PanelRightClose,
-  PanelRightOpen,
   Pause,
   Play,
-  Plus,
   RotateCcw,
-  Search,
-  SkipForward,
   Volume2,
   VolumeX,
   X,
@@ -21,88 +15,31 @@ import type { RenderResources } from '../engine/karaokeRenderer';
 import type { SingSession } from '../hooks/useSingSession';
 import type { SingTrack } from '../services/singList';
 import { LyricsList } from './LyricsList';
-import { SongFinder } from './SongFinder';
+import { SingRemote, type RemoteMode } from './SingRemote';
 import { StageCanvas } from './StageCanvas';
 import type { YoutubeTrackControls } from './StagePreview';
 import '../sing.css';
 
-const TRACKS: Array<[SingTrack, string]> = [
-  ['original', '원곡'],
-  ['mr', 'MR'],
-  ['karaoke', '노래방'],
-];
-const HOLD_DELAY_MS = 400;
-const HOLD_REPEAT_MS = 90;
+function RemoteIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+      <rect x="7" y="2.5" width="10" height="19" rx="3" />
+      <circle cx="12" cy="8" r="2" />
+      <path d="M10.5 13.5h.01M13.5 13.5h.01M10.5 17h.01M13.5 17h.01" strokeWidth="2.4" />
+    </svg>
+  );
+}
+
+const JUMP_MIN_GAP_SEC = 6;
+const JUMP_LEAD_SEC = 3;
 
 function filled(ratio: number): CSSProperties {
   return { '--filled': `${(ratio * 100).toFixed(2)}%` } as CSSProperties;
 }
 
-function signed(value: number, digits: number): string {
-  return `${value > 0 ? '+' : ''}${value.toFixed(digits)}`;
-}
-
-function Stepper({
-  label,
-  value,
-  downLabel,
-  upLabel,
-  disabled,
-  onStep,
-}: {
-  label: string;
-  value: string;
-  downLabel: string;
-  upLabel: string;
-  disabled: boolean;
-  onStep: (direction: 1 | -1) => void;
-}) {
-  const onStepRef = useRef(onStep);
-  onStepRef.current = onStep;
-  const timerRef = useRef(0);
-
-  const release = () => window.clearTimeout(timerRef.current);
-  const hold = (direction: 1 | -1) => {
-    const repeat = () => {
-      onStepRef.current(direction);
-      timerRef.current = window.setTimeout(repeat, HOLD_REPEAT_MS);
-    };
-    release();
-    timerRef.current = window.setTimeout(repeat, HOLD_DELAY_MS);
-  };
-  // A disabled button never fires pointerup, so stop repeating when the control locks.
-  useEffect(() => release, [disabled]);
-
-  const button = (direction: 1 | -1, text: string) => (
-    <button
-      type="button"
-      aria-label={text}
-      title={text}
-      disabled={disabled}
-      onClick={() => onStep(direction)}
-      onPointerDown={() => hold(direction)}
-      onPointerUp={release}
-      onPointerLeave={release}
-      onPointerCancel={release}
-    >
-      {direction > 0 ? <Plus /> : <Minus />}
-    </button>
-  );
-
-  return (
-    <div className="sing-step" data-off={disabled || undefined}>
-      {label}
-      <div>
-        {button(-1, downLabel)}
-        <output>{value}</output>
-        {button(1, upLabel)}
-      </div>
-    </div>
-  );
-}
-
 interface SingViewProps {
   isMobile: boolean;
+  shortcutsOn: boolean;
   hasSong: boolean;
   project: KaraokeProject;
   currentTime: number;
@@ -135,6 +72,7 @@ interface SingViewProps {
 
 export function SingView({
   isMobile,
+  shortcutsOn,
   hasSong,
   project,
   currentTime,
@@ -166,72 +104,139 @@ export function SingView({
 }: SingViewProps) {
   const [query, setQuery] = useState('');
   const [submitNonce, setSubmitNonce] = useState(0);
-  const [folded, setFolded] = useState(false);
-  const [sheetOpen, setSheetOpen] = useState(false);
-  const [mobileTab, setMobileTab] = useState<'songs' | 'lyrics'>('songs');
+  const [remoteOpen, setRemoteOpen] = useState(isMobile && !hasSong);
+  const [remoteMode, setRemoteMode] = useState<RemoteMode>('find');
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const remoteButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [searchFocusNonce, setSearchFocusNonce] = useState(0);
 
   const duration = Math.max(1, project.duration || 1);
   const position = hasSong ? Math.min(duration, currentTime) : 0;
-  const lyricTime = Math.max(0, currentTime + lyricOffset);
+  const rawLyricTime = currentTime + lyricOffset;
+  const lyricTime = Math.max(0, rawLyricTime);
   const nextSong = session.queue[0];
   const loadingTitle = session.loadingSong?.title;
-  const available: Record<SingTrack, boolean> = hasLocalAudio
-    ? {
-        original: Boolean(project.audioFileId),
-        mr: Boolean(project.mrAudioFileId),
-        karaoke: Boolean(project.karaokeAudioFileId),
-      }
-    : {
-        original: Boolean(project.youtubeVideoId),
-        mr: Boolean(project.mrYoutubeId),
-        karaoke: Boolean(project.karaokeYoutubeId),
-      };
-  const keyLocked = !hasSong || !hasLocalAudio || track === 'original';
-  const keyShift = project.keyShift ?? 0;
-  // Phones cannot reach the worker that shifts keys; a narrow PC window still can.
-  const showKey = !isMobile || hasLocalAudio || workerConnected;
-  const showLyrics = isMobile && !sheetOpen && mobileTab === 'lyrics';
 
-  const closeSearch = () => {
-    setQuery('');
-    setSheetOpen(false);
-    inputRef.current?.blur();
-  };
+  const singing = project.lines.some((l) => rawLyricTime >= l.startTime && rawLyricTime < l.endTime);
+  let nextLine: KaraokeProject['lines'][number] | undefined;
+  if (!singing) {
+    for (const line of project.lines) {
+      if (line.startTime > rawLyricTime && (!nextLine || line.startTime < nextLine.startTime)) {
+        nextLine = line;
+      }
+    }
+  }
+  const canJump =
+    hasSong && nextLine !== undefined && nextLine.startTime - rawLyricTime > JUMP_MIN_GAP_SEC;
+
+  const openRemote = useCallback(
+    (mode?: RemoteMode) => {
+      if (mode) setRemoteMode(mode);
+      setRemoteOpen(true);
+      // On a phone this would bring up the keyboard over the list.
+      if (!isMobile) setSearchFocusNonce((n) => n + 1);
+    },
+    [isMobile]
+  );
+  const closeRemote = useCallback(() => {
+    if (document.activeElement?.closest('.sing-remote')) remoteButtonRef.current?.focus();
+    setRemoteOpen(false);
+  }, []);
+
+  useEffect(() => {
+    if (searchFocusNonce > 0) document.getElementById('sing-search')?.focus();
+  }, [searchFocusNonce]);
+
+  useEffect(() => {
+    if (!shortcutsOn) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.repeat) return;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.code === 'KeyK') {
+        e.preventDefault();
+        openRemote('find');
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 'Escape') {
+        closeRemote();
+        return;
+      }
+      const target = e.target;
+      const typing =
+        (target instanceof HTMLInputElement && target.type !== 'range') ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement;
+      if (typing || e.code !== 'KeyR') return;
+      e.preventDefault();
+      if (remoteOpen) closeRemote();
+      else openRemote();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [shortcutsOn, remoteOpen, openRemote, closeRemote]);
 
   const toggleFullscreen = () => {
-    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
-    else void stageRef.current?.requestFullscreen().catch(() => {});
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+      return;
+    }
+    // The whole view on a PC, so the remote also works there.
+    const target = isMobile ? stageRef.current : rootRef.current;
+    void target?.requestFullscreen().catch(() => {});
   };
 
-  const keyHint = () => {
-    if (!hasSong || !keyLocked || !showKey) return null;
-    if (track === 'original') {
-      return <p className="sing-hint">원곡은 키를 바꿀 수 없습니다. MR이나 노래방에서 바꿔 주세요.</p>;
-    }
-    if (!workerConnected) return <p className="sing-hint">키를 바꾸려면 로컬 워커를 켜 주세요.</p>;
-    if (trackAttachStatus) {
-      return <p className="sing-hint">{trackAttachStatus}. 끝나면 키를 바꿀 수 있습니다.</p>;
-    }
-    return (
-      onAttachTracks && (
-        <p className="sing-hint sing-inline">
-          키를 바꾸려면 음원이 필요합니다.
-          <button type="button" className="sing-link" onClick={onAttachTracks}>
-            음원 연결
-          </button>
-        </p>
-      )
-    );
-  };
+  const remoteButton = (
+    <button
+      ref={remoteButtonRef}
+      type="button"
+      className="sing-open"
+      aria-expanded={remoteOpen}
+      title={isMobile ? undefined : '리모컨 (R)'}
+      onClick={() => (remoteOpen ? closeRemote() : openRemote())}
+    >
+      <RemoteIcon />
+      리모컨
+      {session.queue.length > 0 && (
+        <span aria-label={`예약 ${session.queue.length}곡`}>{session.queue.length}</span>
+      )}
+    </button>
+  );
+
+  const notice = audioError ? (
+    <div className="sing-notice" role="alert">
+      <span>{audioError}</span>
+      <button
+        type="button"
+        className="sing-icon"
+        aria-label="오류 닫기"
+        onClick={onClearAudioError}
+      >
+        <X />
+      </button>
+    </div>
+  ) : youtubeTrack?.status === 'failed' ? (
+    <div className="sing-notice" role="alert">
+      <span>이 영상은 여기서 재생할 수 없습니다.</span>
+      <a className="sing-link" href={youtubeTrack.sourceUrl} target="_blank" rel="noreferrer">
+        YouTube에서 열기
+      </a>
+    </div>
+  ) : audioProcessing || youtubeTrack?.status === 'searching' ? (
+    <div className="sing-notice" role="status">
+      <Loader2 className="animate-spin" />
+      <span>
+        {audioProcessing ? '키와 싱크를 바꾸는 중입니다.' : '다른 영상을 찾는 중입니다.'}
+      </span>
+    </div>
+  ) : null;
 
   return (
     <div
+      ref={rootRef}
       className="sing"
       data-mobile={isMobile || undefined}
-      data-folded={(folded && !isMobile) || undefined}
-      data-sheet={(sheetOpen && isMobile) || undefined}
+      data-remote={remoteOpen || undefined}
     >
       <section className="sing-stage-col" aria-label="노래 화면">
         <div
@@ -248,10 +253,14 @@ export function SingView({
               <p>
                 {loadingTitle
                   ? '영상과 가사를 찾고 있습니다.'
-                  : isMobile
-                  ? '아래에서 찾으면 바로 시작합니다.'
-                  : '오른쪽 리모컨에서 찾으면 바로 시작합니다.'}
+                  : '리모컨에서 찾으면 바로 시작합니다.'}
               </p>
+              {!loadingTitle && !remoteOpen && (
+                <button type="button" className="sing-start" onClick={() => openRemote('find')}>
+                  <RemoteIcon />
+                  리모컨 열기
+                </button>
+              )}
             </div>
           )}
           {hasSong && loadingTitle && (
@@ -264,6 +273,7 @@ export function SingView({
             <span className="sing-pill">다음 곡 {nextSong.title}</span>
           )}
         </div>
+        {notice}
         <div className="sing-seek">
           <span>{formatTime(position)}</span>
           <input
@@ -310,221 +320,78 @@ export function SingView({
           >
             <Maximize2 />
           </button>
-          {folded && !isMobile && (
-            <button type="button" className="sing-open" onClick={() => setFolded(false)}>
-              <PanelRightOpen />
-              리모컨 열기
-            </button>
-          )}
+          {!isMobile && remoteButton}
         </div>
       </section>
 
-      <aside className="sing-remote" aria-label="리모컨">
-        <form
-          className="sing-find"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setSubmitNonce((n) => n + 1);
-          }}
-        >
-          <div className="sing-field">
-            <Search />
-            <input
-              ref={inputRef}
-              id="sing-search"
-              type="text"
-              enterKeyHint="search"
-              autoComplete="off"
-              value={query}
-              aria-label="노래 찾기"
-              placeholder="곡명, 가수, YouTube 링크"
-              onFocus={() => setSheetOpen(true)}
-              onChange={(e) => setQuery(e.target.value)}
+      {isMobile && (
+        <div className="sing-side">
+          {hasSong && (
+            <LyricsList
+              project={project}
+              currentTime={lyricTime}
+              isPlaying={isPlaying}
+              onSeek={(time) => onSeek(time - lyricOffset)}
+              onToggleStyleFlag={onToggleStyleFlag}
             />
-            {query && (
-              <button
-                type="button"
-                className="sing-icon"
-                aria-label="검색어 지우기"
-                onClick={() => {
-                  setQuery('');
-                  inputRef.current?.focus();
-                }}
-              >
-                <X />
-              </button>
-            )}
-          </div>
-          {isMobile ? (
-            sheetOpen && (
-              <button type="button" className="sing-link" onClick={closeSearch}>
-                닫기
-              </button>
-            )
-          ) : (
-            <button
-              type="button"
-              className="sing-icon"
-              aria-label="리모컨 숨기기"
-              title="리모컨 숨기기"
-              onClick={() => setFolded(true)}
-            >
-              <PanelRightClose />
-            </button>
           )}
-        </form>
-
-        {isMobile && !sheetOpen && (
-          <div className="sing-tabs" role="group" aria-label="목록 보기">
-            <button
-              type="button"
-              aria-pressed={mobileTab === 'songs'}
-              onClick={() => setMobileTab('songs')}
-            >
-              곡 목록
-            </button>
-            <button
-              type="button"
-              aria-pressed={mobileTab === 'lyrics'}
-              onClick={() => setMobileTab('lyrics')}
-            >
-              가사
-            </button>
-          </div>
-        )}
-
-        {showLyrics ? (
-          <LyricsList
-            project={project}
-            currentTime={lyricTime}
-            isPlaying={isPlaying}
-            onSeek={(time) => onSeek(time - lyricOffset)}
-            onToggleStyleFlag={onToggleStyleFlag}
-          />
-        ) : (
-          <SongFinder
-            query={query}
-            submitNonce={submitNonce}
-            libraryVersion={libraryVersion}
-            currentVideoId={hasSong ? project.youtubeVideoId : undefined}
-            session={session}
-            onPicked={closeSearch}
-          />
-        )}
-
-        <div className="sing-deck">
-          <div className="sing-now">
-            <b>{hasSong ? project.title : '고른 곡 없음'}</b>
-            <span>{hasSong ? project.artist : ''}</span>
-            {isMobile && hasSong && youtubeTrack && (
-              <button type="button" className="sing-link" onClick={youtubeTrack.onTryAnother}>
-                다른 영상
-              </button>
-            )}
-          </div>
-          <div className="sing-keys">
-            <button type="button" disabled={!hasSong} onClick={onRestart}>
+          <div className="sing-dock">
+            <button type="button" aria-label="처음부터" disabled={!hasSong} onClick={onRestart}>
               <RotateCcw />
-              처음
             </button>
-            <button type="button" className="sing-play" disabled={!hasSong} onClick={onTogglePlay}>
+            {remoteButton}
+            <button
+              type="button"
+              aria-label={isPlaying ? '멈춤' : '재생'}
+              disabled={!hasSong}
+              onClick={onTogglePlay}
+            >
               {isPlaying ? <Pause /> : <Play />}
-              {isPlaying ? '정지' : '재생'}
-            </button>
-            <button type="button" disabled={!nextSong} onClick={session.playNext}>
-              <SkipForward />
-              다음
             </button>
           </div>
-          <div className="sing-tracks" role="group" aria-label="음원">
-            {TRACKS.map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={hasSong && track === id}
-                disabled={!hasSong || !available[id]}
-                onClick={() => onChangeTrack(id)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <div className="sing-steps">
-            {showKey && (
-              <Stepper
-                label="키"
-                value={keyLocked || keyShift === 0 ? '원키' : signed(keyShift, 0)}
-                downLabel="키 내리기"
-                upLabel="키 올리기"
-                disabled={keyLocked}
-                onStep={onStepKey}
-              />
-            )}
-            <Stepper
-              label="빠르기"
-              value={`${Number(playbackRate.toFixed(2))}배`}
-              downLabel="느리게"
-              upLabel="빠르게"
-              disabled={!hasSong}
-              onStep={onStepTempo}
-            />
-            <Stepper
-              label="가사 싱크"
-              value={`${signed(lyricOffset, 1)}초`}
-              downLabel="가사를 늦게"
-              upLabel="가사를 빠르게"
-              disabled={!hasSong}
-              onStep={onStepSync}
-            />
-          </div>
-          {audioError ? (
-            <p className="sing-hint sing-inline sing-error" role="alert">
-              {audioError}
-              <button
-                type="button"
-                className="sing-icon"
-                aria-label="오류 닫기"
-                onClick={onClearAudioError}
-              >
-                <X />
-              </button>
-            </p>
-          ) : audioProcessing ? (
-            <p className="sing-hint sing-inline" role="status">
-              <Loader2 className="animate-spin" />
-              키와 싱크를 바꾸는 중입니다.
-            </p>
-          ) : youtubeTrack?.status === 'searching' ? (
-            <p className="sing-hint sing-inline" role="status">
-              <Loader2 className="animate-spin" />
-              다른 영상을 찾는 중입니다.
-            </p>
-          ) : youtubeTrack?.status === 'failed' ? (
-            <p className="sing-hint sing-inline" role="alert">
-              이 영상은 여기서 재생할 수 없습니다.
-              <a className="sing-link" href={youtubeTrack.sourceUrl} target="_blank" rel="noreferrer">
-                YouTube에서 열기
-              </a>
-            </p>
-          ) : (
-            <>
-              {keyHint()}
-              {!isMobile && hasSong && youtubeTrack && (
-                <p className="sing-hint sing-inline">
-                  <span title={youtubeTrack.alternateTitle}>
-                    {youtubeTrack.alternateTitle
-                      ? `대체 영상 ${youtubeTrack.alternateTitle}`
-                      : '영상이 마음에 안 들면 바꿀 수 있습니다.'}
-                  </span>
-                  <button type="button" className="sing-link" onClick={youtubeTrack.onTryAnother}>
-                    다른 영상
-                  </button>
-                </p>
-              )}
-            </>
-          )}
         </div>
-      </aside>
+      )}
+
+      {isMobile && remoteOpen && <div className="sing-veil" onClick={closeRemote} />}
+      <SingRemote
+        open={remoteOpen}
+        mode={remoteMode}
+        onChangeMode={setRemoteMode}
+        onClose={closeRemote}
+        query={query}
+        onChangeQuery={setQuery}
+        submitNonce={submitNonce}
+        onSubmitQuery={() => setSubmitNonce((n) => n + 1)}
+        onPicked={() => {
+          setQuery('');
+          closeRemote();
+        }}
+        isMobile={isMobile}
+        hasSong={hasSong}
+        project={project}
+        lyricOffset={lyricOffset}
+        isPlaying={isPlaying}
+        playbackRate={playbackRate}
+        session={session}
+        libraryVersion={libraryVersion}
+        track={track}
+        hasLocalAudio={hasLocalAudio}
+        workerConnected={workerConnected}
+        youtubeTrack={youtubeTrack}
+        trackAttachStatus={trackAttachStatus}
+        onAttachTracks={onAttachTracks}
+        onTogglePlay={onTogglePlay}
+        onRestart={onRestart}
+        onJump={
+          canJump && nextLine
+            ? () => onSeek(Math.max(0, nextLine.startTime - JUMP_LEAD_SEC - lyricOffset))
+            : undefined
+        }
+        onChangeTrack={onChangeTrack}
+        onStepKey={onStepKey}
+        onStepTempo={onStepTempo}
+        onStepSync={onStepSync}
+      />
     </div>
   );
 }

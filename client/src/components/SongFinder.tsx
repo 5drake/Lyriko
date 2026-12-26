@@ -90,23 +90,35 @@ interface DeepSearch {
   error?: string;
 }
 
+type Category = 'popular' | 'latest' | 'recent';
+const CATEGORIES: Array<[Category, string]> = [
+  ['popular', '인기'],
+  ['latest', '새로 올라온 곡'],
+  ['recent', '최근 부른 곡'],
+];
+
 interface SongFinderProps {
+  view: 'find' | 'queue';
   query: string;
   submitNonce: number;
   libraryVersion: number;
   currentVideoId?: string;
   session: SingSession;
   onPicked: () => void;
+  onFind: () => void;
 }
 
 export function SongFinder({
+  view,
   query,
   submitNonce,
   libraryVersion,
   currentVideoId,
   session,
   onPicked,
+  onFind,
 }: SongFinderProps) {
+  const [category, setCategory] = useState<Category>('popular');
   const [library, setLibrary] = useState<LibrarySongSummary[] | null>(null);
   const [store, setStore] = useState<{
     query: string;
@@ -279,6 +291,11 @@ export function SongFinder({
     </li>
   );
 
+  const start = (song: SingSong) => {
+    void session.play(song);
+    onPicked();
+  };
+
   const playingKey =
     currentVideoId &&
     session.recent.find((s) => (s.libraryId ?? s.videoId) === currentVideoId)?.key;
@@ -308,17 +325,69 @@ export function SongFinder({
         <button
           type="button"
           className="sing-go"
-          aria-label={`${song.title} 부르기`}
-          onClick={() => {
-            void session.play(song);
-            onPicked();
-          }}
+          aria-label={`${song.title} 시작`}
+          onClick={() => start(song)}
         >
-          부르기
+          시작
         </button>
       </>
     );
   };
+
+  if (view === 'queue') {
+    return session.queue.length === 0 ? (
+      <div className="sing-list">
+        <div className="sing-none">
+          <p>예약한 곡이 없습니다. 노래를 찾아 예약하면 이어서 나옵니다.</p>
+          <button type="button" className="sing-add" onClick={onFind}>
+            노래 찾기
+          </button>
+        </div>
+      </div>
+    ) : (
+      <div className="sing-list">
+        <ul>
+          {session.queue.map((song, i) =>
+            row(
+              song,
+              null,
+              <>
+                {i > 0 && (
+                  <button
+                    type="button"
+                    className="sing-icon"
+                    aria-label={`${song.title} 맨 앞으로`}
+                    title="맨 앞으로"
+                    onClick={() => session.moveToTop(song.key)}
+                  >
+                    <ArrowUpToLine />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="sing-icon"
+                  aria-label={`${song.title} 예약 취소`}
+                  title="예약 취소"
+                  onClick={() => session.dequeue(song.key)}
+                >
+                  <X />
+                </button>
+                <button
+                  type="button"
+                  className="sing-go"
+                  aria-label={`${song.title} 시작`}
+                  onClick={() => start(song)}
+                >
+                  시작
+                </button>
+              </>,
+              i
+            )
+          )}
+        </ul>
+      </div>
+    );
+  }
 
   if (q) {
     const deepNow = deep?.query === q ? deep : null;
@@ -373,63 +442,51 @@ export function SongFinder({
     );
   }
 
+  const recent = session.recent;
+  const listed =
+    category === 'recent'
+      ? recent
+      : library &&
+        [...library]
+          .sort((a, b) =>
+            category === 'popular'
+              ? (b.upvotes ?? 0) - (a.upvotes ?? 0)
+              : (b.updatedAt || '').localeCompare(a.updatedAt || '')
+          )
+          .map(fromLibrary);
+
   return (
-    <div className="sing-list">
-      <h2>
-        다음 곡 <span>{session.queue.length > 0 ? `${session.queue.length}곡 예약` : ''}</span>
-      </h2>
-      {session.queue.length === 0 ? (
-        <p className="sing-none">예약한 곡이 없습니다. 노래를 찾아 예약하세요.</p>
-      ) : (
-        <ul>
-          {session.queue.map((song, i) =>
-            row(
-              song,
-              null,
-              <>
-                {i > 0 && (
-                  <button
-                    type="button"
-                    className="sing-icon"
-                    aria-label={`${song.title} 맨 앞으로`}
-                    title="맨 앞으로"
-                    onClick={() => session.moveToTop(song.key)}
-                  >
-                    <ArrowUpToLine />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="sing-icon"
-                  aria-label={`${song.title} 예약 취소`}
-                  title="예약 취소"
-                  onClick={() => session.dequeue(song.key)}
-                >
-                  <X />
-                </button>
-              </>,
-              i
-            )
-          )}
-        </ul>
-      )}
-      {session.recent.length > 0 && (
-        <>
-          <h2>최근에 부른 곡</h2>
-          <ul>{session.recent.map((song) => row(song, null, pickActions(song)))}</ul>
-        </>
-      )}
-      <h2>
-        공유 라이브러리 <span>{library ? `${library.length}곡` : ''}</span>
-      </h2>
-      {library === null ? (
-        <p className="sing-none sing-inline">
-          <Loader2 className="animate-spin" />
-          목록을 불러오는 중입니다.
-        </p>
-      ) : (
-        <ul>{library.map((item) => row(fromLibrary(item), null, pickActions(fromLibrary(item))))}</ul>
-      )}
-    </div>
+    <>
+      <div className="sing-cats" role="group" aria-label="곡 목록">
+        {CATEGORIES.map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={category === id}
+            onClick={() => setCategory(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <div className="sing-list" key={category}>
+        {!listed ? (
+          <p className="sing-none sing-inline">
+            <Loader2 className="animate-spin" />
+            목록을 불러오는 중입니다.
+          </p>
+        ) : listed.length === 0 ? (
+          <p className="sing-none">
+            {category === 'recent' ? '아직 부른 곡이 없습니다.' : '공유 라이브러리를 불러오지 못했습니다.'}
+          </p>
+        ) : (
+          <ul>
+            {listed.map((song, i) =>
+              row(song, null, pickActions(song), category === 'popular' ? i : undefined)
+            )}
+          </ul>
+        )}
+      </div>
+    </>
   );
 }

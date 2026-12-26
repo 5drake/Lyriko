@@ -1960,6 +1960,8 @@ export default function App() {
         autoTranslate?: boolean;
         autoAlign?: boolean;
         searchQueryOverride?: string;
+        titleOverride?: string;
+        artistOverride?: string;
         forceApplyLyrics?: boolean;
         initialKeyShift?: number;
         artworkUrl?: string;
@@ -1982,8 +1984,8 @@ export default function App() {
         ...prev,
         id: projectId,
         lines: isSameSong ? prev.lines : [],
-        title: result.meta.title || prev.title,
-        artist: result.meta.artist || prev.artist,
+        title: opts?.titleOverride || result.meta.title || prev.title,
+        artist: opts?.artistOverride ?? result.meta.artist ?? prev.artist,
         youtubeVideoId: result.meta.videoId || prev.youtubeVideoId,
         duration: result.meta.duration > 0 ? result.meta.duration : prev.duration,
         pitchNotes: [],
@@ -2065,8 +2067,9 @@ export default function App() {
           audioFileId: result.media.id,
           audioDuration: result.meta.duration,
           youtubeVideoId: result.meta.videoId,
-          fallbackTitle: result.meta.title,
-          fallbackArtist: result.meta.artist,
+          fallbackTitle: opts?.titleOverride || result.meta.title,
+          fallbackArtist: opts?.artistOverride ?? result.meta.artist,
+          keepTitle: Boolean(opts?.titleOverride),
         });
       }
     },
@@ -2622,16 +2625,17 @@ export default function App() {
 
   const tourVisible = tourOpen && !singMode;
 
+  const anyModalOpen =
+    tourVisible ||
+    libraryModalOpen ||
+    settingsOpen ||
+    workerOpen ||
+    exportOpen ||
+    lyricsInputOpen ||
+    publishOpen;
+
   // Global keyboard shortcuts: Ctrl/Cmd+K (search), Ctrl/Cmd+Z/Y (undo/redo), Space (play/pause), ArrowLeft/Right seek, Comma/Period 1-frame scrub, brackets set the selected line's start/end to now
   useEffect(() => {
-    const anyModalOpen =
-      tourVisible ||
-      libraryModalOpen ||
-      settingsOpen ||
-      workerOpen ||
-      exportOpen ||
-      lyricsInputOpen ||
-      publishOpen;
     if (anyModalOpen) return;
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -2645,8 +2649,7 @@ export default function App() {
         const lower = e.key.toLowerCase();
         if (lower === 'k') {
           e.preventDefault();
-          if (singMode) document.getElementById('sing-search')?.focus();
-          else openSongSearchModal();
+          if (!singMode) openSongSearchModal();
           return;
         }
         // Sliders and colour pickers have no text of their own to undo.
@@ -2689,15 +2692,9 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [
-    tourVisible,
+    anyModalOpen,
     singMode,
     hasSong,
-    libraryModalOpen,
-    settingsOpen,
-    workerOpen,
-    exportOpen,
-    lyricsInputOpen,
-    publishOpen,
     handleTogglePlay,
     handleSeek,
     handleStepFrame,
@@ -2804,6 +2801,7 @@ export default function App() {
         {singMode ? (
           <SingView
             isMobile={isMobile}
+            shortcutsOn={!anyModalOpen}
             hasSong={hasSong}
             project={project}
             currentTime={currentTime}

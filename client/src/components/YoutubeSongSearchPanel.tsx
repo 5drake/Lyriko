@@ -7,6 +7,7 @@ import {
   Loader2,
   Monitor,
   Music,
+  Pencil,
   Play,
   Search,
   Sparkles,
@@ -17,6 +18,7 @@ import type { KaraokeProject, LibrarySongSummary } from '@shared/types';
 import { formatTime } from '@shared/timing';
 import {
   importYoutubeWithProgress,
+  isYoutubeLink,
   searchYoutubeTracksApi,
   suggestSongsApi,
   type ResolvedSongInfo,
@@ -25,7 +27,7 @@ import {
   type YoutubeSearchCandidate,
   type YoutubeThreeTrackSearchResult,
 } from '../api';
-import { findSongs } from '../services/songMatch';
+import { artistsMatch, findSongs, normalizeTitle } from '../services/songMatch';
 
 type AudioSlotType = 'original' | 'mr' | 'karaoke';
 
@@ -85,6 +87,8 @@ export interface YoutubeSongSearchPanelProps {
       autoTranslate?: boolean;
       autoAlign?: boolean;
       searchQueryOverride?: string;
+      titleOverride?: string;
+      artistOverride?: string;
       forceApplyLyrics?: boolean;
       initialKeyShift?: number;
       artworkUrl?: string;
@@ -159,6 +163,10 @@ export function YoutubeSongSearchPanel({
   const [ytError, setYtError] = useState('');
   const [ytSearchRes, setYtSearchRes] =
     useState<YoutubeThreeTrackSearchResult | null>(null);
+  const [resolvedSource, setResolvedSource] = useState<'auto' | 'manual' | 'cleared' | 'none'>('none');
+  const [editingResolved, setEditingResolved] = useState(false);
+  const [draftTitle, setDraftTitle] = useState('');
+  const [draftArtist, setDraftArtist] = useState('');
   const [pickedIds, setPickedIds] = useState<Record<AudioSlotType, string>>({
     original: '',
     mr: '',
@@ -270,6 +278,8 @@ export function YoutubeSongSearchPanel({
       try {
         const res = await searchYoutubeTracksApi(q, override?.hints);
         setYtSearchRes(res);
+        setResolvedSource(res.resolvedSong ? 'auto' : 'none');
+        setEditingResolved(false);
         setPickedIds({
           original:
             res.recommended.original?.videoId ?? res.candidates.original[0]?.videoId ?? '',
@@ -360,6 +370,8 @@ export function YoutubeSongSearchPanel({
             autoTranslate: true,
             autoAlign: true,
             searchQueryOverride: canonicalQueryOverride,
+            titleOverride: ytSearchRes?.resolvedSong?.title,
+            artistOverride: ytSearchRes?.resolvedSong?.artist,
             forceApplyLyrics: true,
             initialKeyShift: 0,
             artworkUrl: ytSearchRes?.resolvedSong?.artworkUrl?.replace('100x100bb', '600x600bb'),
@@ -441,6 +453,46 @@ export function YoutubeSongSearchPanel({
     );
   };
 
+  const openResolvedEditor = () => {
+    setDraftTitle(ytSearchRes?.resolvedSong?.title ?? '');
+    setDraftArtist(ytSearchRes?.resolvedSong?.artist ?? '');
+    setEditingResolved(true);
+  };
+
+  const applyResolvedEdit = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const nextTitle = draftTitle.trim();
+    const nextArtist = draftArtist.trim();
+    setYtSearchRes((prev) => {
+      if (!prev) return prev;
+      if (!nextTitle) {
+        return { ...prev, resolvedSong: undefined };
+      }
+      const sameSong =
+        prev.resolvedSong &&
+        normalizeTitle(prev.resolvedSong.title) === normalizeTitle(nextTitle) &&
+        normalizeTitle(prev.resolvedSong.artist) === normalizeTitle(nextArtist);
+      return {
+        ...prev,
+        resolvedSong: {
+          title: nextTitle,
+          artist: nextArtist,
+          duration: sameSong ? prev.resolvedSong!.duration : 0,
+          artworkUrl: sameSong ? prev.resolvedSong!.artworkUrl : undefined,
+          canonicalQuery: [nextTitle, nextArtist].filter(Boolean).join(' '),
+        },
+      };
+    });
+    setResolvedSource(nextTitle ? 'manual' : 'cleared');
+    setEditingResolved(false);
+  };
+
+  const clearResolvedSong = () => {
+    setYtSearchRes((prev) => (prev ? { ...prev, resolvedSong: undefined } : prev));
+    setResolvedSource('cleared');
+    setEditingResolved(false);
+  };
+
   const matchedLibrarySong = useMemo(() => {
     if (!libraryItems.length) return null;
     if (ytSearchRes) {
@@ -455,16 +507,19 @@ export function YoutubeSongSearchPanel({
       const byVid = libraryItems.find((it) => origIds.has(it.youtubeVideoId));
       if (byVid) return byVid;
 
-      const resolvedTitle = ytSearchRes.resolvedSong?.title?.trim().toLowerCase();
+      const resolvedTitle = normalizeTitle(ytSearchRes.resolvedSong?.title ?? '');
+      const resolvedArtist = ytSearchRes.resolvedSong?.artist?.trim() ?? '';
       if (resolvedTitle) {
-        const byTitle = libraryItems.find(
-          (it) => it.title.trim().toLowerCase() === resolvedTitle
+        const byTitleAndArtist = libraryItems.find(
+          (it) =>
+            normalizeTitle(it.title) === resolvedTitle &&
+            (!resolvedArtist || artistsMatch(it.artist, resolvedArtist))
         );
-        if (byTitle) return byTitle;
+        if (byTitleAndArtist) return byTitleAndArtist;
       }
     }
     const cleanQ = songQuery.trim();
-    if (cleanQ.length >= 2) {
+    if (cleanQ.length >= 2 && !isYoutubeLink(cleanQ)) {
       const byQuery = findSongs(libraryItems, cleanQ)[0];
       if (byQuery) return byQuery;
     }
@@ -788,7 +843,52 @@ export function YoutubeSongSearchPanel({
           </div>
         ) : ytSearchRes ? (
           <div className="space-y-4">
-            {ytSearchRes.resolvedSong && (
+            {editingResolved ? (
+              <form
+                onSubmit={applyResolvedEdit}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.stopPropagation();
+                    e.nativeEvent.stopPropagation();
+                    setEditingResolved(false);
+                  }
+                }}
+                className="flex flex-wrap items-center gap-2 rounded-xl border border-sky-400/35 bg-sky-500/[0.08] px-3.5 py-2.5"
+              >
+                <input
+                  type="text"
+                  value={draftTitle}
+                  onChange={(e) => setDraftTitle(e.target.value)}
+                  placeholder="곡 제목"
+                  aria-label="곡 제목"
+                  autoFocus
+                  className="min-w-[140px] flex-1 rounded-lg border border-white/[0.14] bg-black/30 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={draftArtist}
+                  onChange={(e) => setDraftArtist(e.target.value)}
+                  placeholder="가수 이름"
+                  aria-label="가수 이름"
+                  className="min-w-[120px] flex-1 rounded-lg border border-white/[0.14] bg-black/30 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none"
+                />
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-400 transition"
+                  >
+                    적용
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingResolved(false)}
+                    className="rounded-lg border border-white/[0.12] bg-white/[0.04] px-2.5 py-1.5 text-xs text-slate-300 hover:bg-white/[0.08] transition"
+                  >
+                    취소
+                  </button>
+                </div>
+              </form>
+            ) : ytSearchRes.resolvedSong ? (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-400/25 bg-sky-500/[0.06] px-4 py-2.5">
                 <div className="flex items-center gap-3 min-w-0">
                   {ytSearchRes.resolvedSong.artworkUrl ? (
@@ -803,20 +903,58 @@ export function YoutubeSongSearchPanel({
                     </div>
                   )}
                   <div className="min-w-0">
-                    <div className="text-[10.5px] font-medium text-sky-300">원제 인식 완료</div>
+                    <div className="text-[10.5px] font-medium text-sky-300">
+                      {resolvedSource === 'manual' ? '직접 입력한 곡 정보' : '원제 인식 완료'}
+                    </div>
                     <div className="truncate text-sm font-semibold text-slate-100">
-                      {ytSearchRes.resolvedSong.title}{' '}
-                      <span className="font-normal text-slate-400">
-                        — {ytSearchRes.resolvedSong.artist}
-                      </span>
+                      {ytSearchRes.resolvedSong.title}
+                      {ytSearchRes.resolvedSong.artist && (
+                        <span className="font-normal text-slate-400">
+                          {' '}
+                          — {ytSearchRes.resolvedSong.artist}
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
-                {ytSearchRes.resolvedSong.duration > 0 && (
-                  <span className="font-mono text-xs text-slate-300 tabular-nums shrink-0">
-                    기준 길이 {formatTime(ytSearchRes.resolvedSong.duration)}
-                  </span>
-                )}
+                <div className="flex items-center gap-2 shrink-0">
+                  {ytSearchRes.resolvedSong.duration > 0 && (
+                    <span className="font-mono text-xs text-slate-300 tabular-nums">
+                      기준 길이 {formatTime(ytSearchRes.resolvedSong.duration)}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={openResolvedEditor}
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/[0.12] bg-white/[0.05] px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-white/[0.1] transition"
+                  >
+                    <Pencil className="h-3 w-3" />
+                    수정
+                  </button>
+                  <button
+                    type="button"
+                    onClick={clearResolvedSong}
+                    className="rounded-lg border border-white/[0.1] bg-white/[0.03] px-2.5 py-1 text-xs text-slate-400 hover:bg-white/[0.08] hover:text-slate-200 transition"
+                  >
+                    해제
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-white/[0.025] px-4 py-2.5">
+                <span className="text-xs text-slate-400">
+                  {resolvedSource === 'cleared'
+                    ? '원제 인식을 해제했습니다. 영상 제목 그대로 진행합니다.'
+                    : '원제를 자동으로 찾지 못했습니다. 영상 제목 그대로 진행하거나 직접 입력할 수 있습니다.'}
+                </span>
+                <button
+                  type="button"
+                  onClick={openResolvedEditor}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/[0.12] bg-white/[0.05] px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-white/[0.1] transition shrink-0"
+                >
+                  <Pencil className="h-3 w-3" />
+                  곡 정보 입력
+                </button>
               </div>
             )}
 

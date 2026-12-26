@@ -5,6 +5,8 @@
   --hover: rgba(255, 255, 255, 0.07);
   --line: rgba(255, 255, 255, 0.12);
   --shade: rgba(0, 0, 0, 0.5);
+  --edge: rgba(255, 255, 255, 0.2);
+  --well: rgba(0, 0, 0, 0.45);
   --ink: #f1f5f9;
   --ink2: #cbd5e1;
   --ink3: #94a3b8;
@@ -34,6 +36,8 @@ html[data-theme='light'] .sing {
   --hover: #f1f5f9;
   --line: #cbd5e1;
   --shade: #b8c4d1;
+  --edge: #94a3b8;
+  --well: #cfd9e4;
   --ink: #0f172a;
   --ink2: #334155;
   --ink3: #475569;
@@ -160,71 +164,251 @@ html .sing .sing-stage-col .sing-seek input[type='range']::-moz-range-track {
 .sing-open {
   display: flex;
   align-items: center;
-  gap: 7px;
-  height: 34px;
-  padding: 0 12px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.12);
+  gap: 8px;
+  height: 40px;
+  padding: 0 15px;
+  border-radius: 12px;
+  background: #fff;
+  color: #0f172a;
+  font-size: calc(14px * var(--fs));
+  font-weight: 700;
+  white-space: nowrap;
+}
+.sing-open:is(:hover, [aria-expanded='true']) {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+.sing-open span {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: #0369a1;
   color: #fff;
-  font-weight: 600;
+  font-size: 12px;
+  line-height: 20px;
+  text-align: center;
 }
-.sing-open:hover {
-  background: rgba(255, 255, 255, 0.2);
+.sing-start {
+  align-self: flex-start;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 52px;
+  margin-top: 20px;
+  padding: 0 22px;
+  border-radius: 14px;
+  background: #fff;
+  color: #0f172a;
+  font-size: calc(16px * var(--fs));
+  font-weight: 700;
 }
-.sing[data-folded] .sing-remote {
-  display: none;
+.sing-start:hover {
+  background: #e0f2fe;
+}
+.sing-notice {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 4px 12px 4px 18px;
+  background: var(--panel);
+  color: var(--ink2);
+}
+.sing-notice[role='alert'] {
+  color: var(--bad);
+}
+.sing-notice > span {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Fullscreen shows only the lyrics until the pointer reaches the bottom edge. */
+.sing:fullscreen .sing-seek {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 1;
+  background: rgba(7, 11, 20, 0.88);
+}
+.sing:fullscreen .sing-notice {
+  position: absolute;
+  inset: auto 0 48px;
+  z-index: 2;
+}
+.sing:not([data-mobile])[data-remote] .sing-notice {
+  padding-right: 424px;
+}
+.sing:fullscreen:not([data-remote]) .sing-seek:not(:hover, :has(:focus-visible)) {
+  opacity: 0;
 }
 
 /* Remote */
 .sing-remote {
-  width: 372px;
+  position: absolute;
+  z-index: 3;
+  right: 16px;
+  bottom: 64px;
+  width: 392px;
+  height: min(660px, calc(100% - 80px));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 26px;
+  background: var(--deck);
+  box-shadow: 0 24px 60px rgba(2, 6, 23, 0.6);
+  animation: sing-remote-in 0.16s ease-out;
+}
+.sing-remote[data-mode='tune'] {
+  height: auto;
+  max-height: calc(100% - 80px);
+}
+.sing [hidden] {
+  display: none;
+}
+@keyframes sing-remote-in {
+  from {
+    opacity: 0;
+    translate: 0 14px;
+  }
+}
+.sing-lcd {
   flex: none;
+  position: relative;
+  padding: 11px 46px 11px 16px;
+  border-radius: 16px;
+  background: #0b1524;
+  color: #e2e8f0;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.7);
+}
+.sing-lcd > :is(b, p) {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sing-lcd b {
+  font-size: calc(17px * var(--fs));
+}
+.sing-lcd p {
+  font-size: calc(13px * var(--fs));
+  color: #9fb3c8;
+}
+.sing-lcd .sing-lcd-set {
+  margin-top: 4px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #7dd3fc;
+}
+.sing-lcd button {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  color: #9fb3c8;
+}
+.sing-lcd button:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+.sing-modes {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 4px;
+  border-radius: 13px;
+  background: var(--well);
+}
+.sing-modes button {
+  height: 38px;
+  border-radius: 10px;
+  font-weight: 700;
+  color: var(--ink2);
+}
+.sing-modes button:hover {
+  background: var(--hover);
+}
+.sing-modes button[aria-pressed='true'] {
+  background: var(--button);
+  color: var(--accent);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.18);
+}
+.sing-face {
+  flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  border-radius: 16px;
   background: var(--panel);
-  border-left: 1px solid var(--line);
+  overflow: hidden;
+}
+.sing-face-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 .sing-find {
   flex: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px;
-  border-bottom: 1px solid var(--line);
-}
-.sing-field {
   position: relative;
-  flex: 1;
-  min-width: 0;
+  padding: 12px 12px 8px;
   color: var(--ink3);
 }
-.sing-field > svg {
+.sing-find > svg {
   position: absolute;
-  left: 12px;
-  top: 12px;
+  left: 24px;
+  top: 24px;
   pointer-events: none;
 }
-.sing-field input {
+.sing-find input {
   width: 100%;
   height: 42px;
   padding: 0 42px 0 38px;
   border: 1px solid var(--ink3);
-  border-radius: 10px;
+  border-radius: 11px;
   background: var(--button);
   color: var(--ink);
 }
-.sing-field input::placeholder {
+.sing-find input::placeholder {
   color: var(--off-ink);
 }
-.sing-field input:focus {
+.sing-find input:focus {
   outline: 2px solid var(--accent);
   outline-offset: 0;
 }
-.sing-field .sing-icon {
+.sing-find .sing-icon {
   position: absolute;
-  right: 2px;
-  top: 2px;
+  right: 14px;
+  top: 14px;
+}
+.sing-cats {
+  flex: none;
+  display: flex;
+  gap: 4px;
+  padding: 0 12px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.sing-cats button {
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 9px;
+  font-size: calc(13px * var(--fs));
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--ink3);
+}
+.sing-cats button:hover {
+  background: var(--hover);
+}
+.sing-cats button[aria-pressed='true'] {
+  background: var(--play);
+  color: var(--play-ink);
 }
 .sing-icon {
   width: 38px;
@@ -253,7 +437,7 @@ html .sing .sing-stage-col .sing-seek input[type='range']::-moz-range-track {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 4px 12px 16px;
+  padding: 0 12px 12px;
 }
 .sing-list h2 {
   display: flex;
@@ -353,157 +537,156 @@ html .sing .sing-stage-col .sing-seek input[type='range']::-moz-range-track {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.sing-deck .sing-inline {
-  justify-content: space-between;
-}
-.sing-deck .sing-inline[role='status'] {
-  justify-content: flex-start;
-}
-.sing-error {
-  color: var(--bad);
-}
-
-/* Control deck */
-.sing-deck {
+/* Keys */
+.sing-keys {
   flex: none;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
-  padding: 14px;
-  background: var(--deck);
-  border-top: 1px solid var(--line);
-}
-.sing-now {
-  display: flex;
-  align-items: baseline;
+  grid-template-columns: 1fr 1fr 1.35fr 1fr;
   gap: 8px;
-  white-space: nowrap;
+  padding: 0 2px 4px;
 }
-.sing-now b {
-  font-size: calc(16px * var(--fs));
-}
-.sing-now b,
-.sing-now span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.sing-now span {
-  color: var(--ink3);
-  font-size: calc(13px * var(--fs));
-}
-.sing-keys {
-  display: grid;
-  grid-template-columns: 1fr 1.5fr 1fr;
-  gap: 8px;
-}
-.sing-keys button {
-  height: 58px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
+:is(.sing-keys, .sing-dock) button {
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 16px;
   background: var(--button);
   color: var(--ink2);
   font-weight: 700;
-  box-shadow: 0 2px 0 var(--shade);
+  box-shadow: 0 3px 0 var(--shade);
 }
-.sing-keys button:hover:not(:disabled) {
+.sing-keys button {
+  height: 62px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: calc(13px * var(--fs));
+  white-space: nowrap;
+}
+:is(.sing-keys, .sing-dock) button:hover:not(:disabled) {
   border-color: var(--accent);
 }
-.sing-keys button:active:not(:disabled) {
-  transform: translateY(2px);
+:is(.sing-keys, .sing-dock) button:active:not(:disabled) {
+  transform: translateY(3px);
   box-shadow: none;
 }
 .sing-keys .sing-play {
   background: var(--play);
   color: var(--play-ink);
-  font-size: calc(15px * var(--fs));
 }
 .sing-keys .sing-play svg {
   fill: currentColor;
 }
-.sing-keys button:disabled {
+:is(.sing-keys, .sing-dock) button:disabled {
   background: var(--off);
   color: var(--off-ink);
   box-shadow: none;
 }
-.sing-tracks,
-.sing-tabs {
+
+/* Tuning */
+.sing-tune {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px 8px;
+}
+.sing-tracks {
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  padding: 3px;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding-bottom: 4px;
+}
+.sing-tracks button {
+  height: 44px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--button);
-}
-.sing-tracks button,
-.sing-tabs button {
-  height: 36px;
-  border-radius: 7px;
+  color: var(--ink2);
   font-weight: 700;
-  color: var(--ink3);
+  white-space: nowrap;
 }
-.sing-tracks button:hover:not(:disabled),
-.sing-tabs button:hover {
-  color: var(--ink);
+.sing-tracks button:hover:not(:disabled) {
+  border-color: var(--accent);
 }
-.sing-tracks button[aria-pressed='true'],
-.sing-tabs button[aria-pressed='true'] {
+.sing-tracks button[aria-pressed='true'] {
+  border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent);
 }
 .sing-tracks button:disabled {
+  background: var(--off);
   color: var(--off-ink);
-  opacity: 0.65;
-}
-.sing-steps {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  gap: 8px;
 }
 .sing-step {
-  padding-top: 5px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--button);
-  text-align: center;
-  font-size: calc(12.5px * var(--fs));
-  color: var(--ink3);
-}
-.sing-step div {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
 }
-.sing-step output {
-  font-size: calc(13.5px * var(--fs));
+.sing-step b {
+  display: block;
+  font-size: calc(15px * var(--fs));
+}
+.sing-step small {
+  display: block;
+  font-size: calc(12.5px * var(--fs));
+  line-height: 1.35;
+  color: var(--ink3);
+}
+.sing-step .sing-link {
+  padding: 2px 0;
+}
+.sing-rocker {
+  flex: none;
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--button);
+  overflow: hidden;
+}
+.sing-rocker output {
+  width: 66px;
+  text-align: center;
+  font-size: calc(15px * var(--fs));
   font-weight: 700;
-  color: var(--ink);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.sing-step button {
-  width: 32px;
-  height: 36px;
+.sing-rocker button {
+  width: 50px;
+  height: 46px;
   display: grid;
   place-items: center;
-  border-radius: 8px;
+  background: var(--hover);
   color: var(--ink2);
   touch-action: manipulation;
 }
-.sing-step button:hover:not(:disabled) {
+.sing-rocker button:hover:not(:disabled) {
   background: var(--accent-soft);
   color: var(--accent);
 }
-.sing-step[data-off] {
-  background: var(--off);
+.sing-rocker button:focus-visible {
+  outline-offset: -2px;
 }
-.sing-step[data-off] :is(output, button) {
+.sing-step[data-off] :is(b, output, .sing-rocker button) {
   color: var(--off-ink);
+}
+.sing-other {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 0 2px;
+  font-size: calc(13px * var(--fs));
+  color: var(--ink3);
+}
+.sing-other span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* Phones and narrow windows */
@@ -532,86 +715,79 @@ html .sing .sing-stage-col .sing-seek input[type='range']::-moz-range-track {
   min-height: 44px;
   padding: 0 6px 0 14px;
 }
-.sing[data-mobile] .sing-remote {
-  width: 100%;
+.sing-side {
   flex: 1;
-  border: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
 }
-.sing[data-mobile] .sing-deck {
-  order: 1;
-  padding: 10px 14px 12px;
-  border-top: 0;
-  border-bottom: 1px solid var(--line);
-}
-.sing[data-mobile] .sing-tabs {
-  order: 2;
+.sing-dock {
   flex: none;
-  margin: 10px 14px 0;
-}
-.sing[data-mobile] :is(.sing-list, .sing-lyrics) {
-  order: 3;
-}
-.sing[data-mobile] .sing-find {
-  order: 4;
-  padding: 10px 14px calc(12px + env(safe-area-inset-bottom));
+  display: grid;
+  grid-template-columns: 56px 1fr 56px;
+  gap: 8px;
+  margin-top: auto;
+  padding: 10px 12px calc(12px + env(safe-area-inset-bottom));
+  background: var(--deck);
   border-top: 1px solid var(--line);
-  border-bottom: 0;
 }
-.sing[data-mobile] .sing-field input {
-  height: 48px;
-  font-size: 16px;
-}
-.sing[data-mobile] .sing-field > svg {
-  top: 15px;
-}
-.sing[data-mobile] :is(.sing-icon, .sing-go, .sing-add, .sing-link, .sing-tabs button) {
-  min-width: 44px;
-  height: 44px;
-}
-.sing[data-mobile] :is(.sing-tracks button, .sing-step button) {
-  height: 44px;
-}
-.sing[data-mobile] .sing-steps:not(:has(> :nth-child(3))) button {
-  width: 44px;
-}
-.sing[data-mobile] .sing-hint .sing-link {
-  height: 32px;
-}
-.sing[data-mobile] .sing-now {
-  align-items: center;
-}
-.sing[data-mobile] .sing-now .sing-link {
-  height: 32px;
-  margin-left: auto;
-}
-.sing[data-mobile] .sing-keys button {
+.sing-dock button {
   height: 52px;
-}
-.sing[data-mobile] a.sing-link {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  justify-content: center;
 }
-.sing[data-sheet]::after {
-  content: '';
+.sing .sing-dock .sing-open {
+  border-color: var(--go);
+  background: var(--go);
+  color: #fff;
+  font-size: calc(16px * var(--fs));
+}
+.sing-dock .sing-open span {
+  background: #fff;
+  color: #0369a1;
+}
+.sing-veil {
   position: absolute;
   inset: 0;
   z-index: 2;
   background: rgba(15, 23, 42, 0.6);
 }
-.sing[data-sheet] .sing-remote {
-  position: absolute;
-  inset: 40px 0 0;
-  z-index: 3;
-  border-radius: 18px 18px 0 0;
-  overflow: hidden;
+.sing[data-mobile] .sing-remote {
+  inset: auto 0 0;
+  width: auto;
+  height: calc(100% - 56px);
+  max-height: calc(100% - 56px);
+  padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  border-width: 1px 0 0;
+  border-radius: 24px 24px 0 0;
 }
-.sing[data-sheet] .sing-deck {
-  display: none;
+.sing[data-mobile] .sing-remote[data-mode='tune'] {
+  height: auto;
 }
-.sing[data-sheet] .sing-find {
-  order: 0;
-  border-top: 0;
-  border-bottom: 1px solid var(--line);
+.sing[data-mobile] .sing-find input {
+  height: 48px;
+  font-size: 16px;
+}
+.sing[data-mobile] .sing-find > svg {
+  top: 27px;
+}
+.sing[data-mobile]
+  :is(.sing-icon, .sing-go, .sing-add, .sing-link, .sing-cats button, .sing-modes button, .sing-lcd button) {
+  min-width: 44px;
+  height: 44px;
+}
+.sing[data-mobile] .sing-lcd button {
+  top: 2px;
+  right: 2px;
+}
+.sing[data-mobile] .sing-lcd-set + button {
+  top: 6px;
+}
+.sing[data-mobile] a.sing-link {
+  display: inline-flex;
+  align-items: center;
 }
 
 @media (orientation: landscape) and (max-height: 560px) {
@@ -626,22 +802,24 @@ html .sing .sing-stage-col .sing-seek input[type='range']::-moz-range-track {
     aspect-ratio: auto;
     max-height: none;
   }
-  .sing[data-mobile] .sing-remote {
-    width: 340px;
-    flex: none;
+  .sing[data-mobile] .sing-side {
+    flex: 0 0 300px;
+  }
+  .sing[data-mobile] .sing-remote,
+  .sing[data-mobile] .sing-remote[data-mode='tune'] {
+    inset: 0 0 0 auto;
+    width: 392px;
+    height: auto;
+    max-height: none;
+    border-radius: 0;
     overflow-y: auto;
   }
-  .sing[data-mobile] .sing-find {
-    order: 0;
-    border-top: 0;
-    border-bottom: 1px solid var(--line);
-  }
-  .sing[data-mobile] :is(.sing-list, .sing-lyrics) {
+  .sing[data-mobile] .sing-face {
     flex: none;
+    height: 300px;
   }
-  .sing[data-sheet] .sing-remote {
-    inset: 0 0 0 auto;
-    border-radius: 0;
+  .sing[data-mobile] .sing-remote[data-mode='tune'] .sing-face {
+    height: auto;
   }
 }
 
@@ -672,7 +850,7 @@ html .sing .sing-stage-col .sing-seek input[type='range']::-moz-range-track {
 .sing-lyrics-scroll {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
+  overflow: hidden auto;
   padding: 0 14px 12px;
 }
 .sing-line {
@@ -689,6 +867,7 @@ html .sing .sing-stage-col .sing-seek input[type='range']::-moz-range-track {
   display: block;
   font-size: 16px;
   word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 .sing-line rt {
   font-size: 10px;
@@ -705,6 +884,9 @@ html .sing .sing-stage-col .sing-seek input[type='range']::-moz-range-track {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .sing-remote {
+    animation: none;
+  }
   .sing .animate-spin {
     animation-duration: 3s;
   }
