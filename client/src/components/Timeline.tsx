@@ -2,6 +2,25 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ZoomIn, ZoomOut } from 'lucide-react';
 import type { KaraokeProject } from '@shared/types';
 import { formatTime } from '@shared/timing';
+import { MIN_LINE_SEC, setLineTime, sortLines } from '../services/lyricEdit';
+
+const DEFAULT_PX_PER_SEC = 42;
+const BLOCK_TOP = 94;
+const EDGE_PX = 7;
+const DRAG_START_PX = 3;
+const SNAP_PX = 6;
+
+type DragMode = 'move' | 'start' | 'end';
+
+interface LineDrag {
+  id: string;
+  mode: DragMode;
+  grabX: number;
+  from: { start: number; end: number };
+  start: number;
+  end: number;
+  moved: boolean;
+}
 
 interface TimelineProps {
   project: KaraokeProject;
@@ -11,6 +30,7 @@ interface TimelineProps {
   uiTheme?: 'light' | 'dark';
   onSeek: (time: number) => void;
   onSelectLine: (id: string) => void;
+  onChangeLineTime: (id: string, start: number, end: number) => void;
 }
 
 export function Timeline({
@@ -21,11 +41,20 @@ export function Timeline({
   uiTheme = 'light',
   onSeek,
   onSelectLine,
+  onChangeLineTime,
 }: TimelineProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const [pxPerSec, setPxPerSec] = useState(42);
+  const [pxPerSec, setPxPerSec] = useState(DEFAULT_PX_PER_SEC);
   const scrubbingRef = useRef(false);
+  const dragRef = useRef<LineDrag | null>(null);
+  const [drag, setDrag] = useState<LineDrag | null>(null);
+
+  const shownLines = useMemo(
+    () =>
+      drag?.moved ? setLineTime(project.lines, drag.id, drag.start, drag.end) : project.lines,
+    [project.lines, drag]
+  );
 
   const duration = Math.max(15, project.duration || 60);
   const totalWidth = Math.max(800, Math.ceil(duration * pxPerSec));
@@ -55,7 +84,7 @@ export function Timeline({
   // Auto-keep playhead visible when playing
   useEffect(() => {
     const container = scrollRef.current;
-    if (!container) return;
+    if (!container || dragRef.current) return;
     const playX = currentTime * pxPerSec;
     const viewLeft = container.scrollLeft;
     const viewRight = viewLeft + container.clientWidth;
@@ -132,7 +161,7 @@ export function Timeline({
     }
 
     // Lyric blocks (y = 95..136)
-    for (const line of project.lines) {
+    for (const line of shownLines) {
       const bx = line.startTime * pxPerSec;
       const bw = Math.max(14, (line.endTime - line.startTime) * pxPerSec);
       const isSelected = line.id === selectedLineId;
@@ -166,6 +195,15 @@ export function Timeline({
       ctx.roundRect(bx, 96, bw, 38, 6);
       ctx.fill();
       ctx.stroke();
+
+      if (isSelected) {
+        ctx.fillStyle = isLight ? '#0284c7' : '#38bdf8';
+        for (const gripX of [bx + 3, bx + bw - 5]) {
+          ctx.beginPath();
+          ctx.roundRect(gripX, 107, 2, 16, 1);
+          ctx.fill();
+        }
+      }
 
       // Text inside block
       ctx.save();
@@ -231,7 +269,7 @@ export function Timeline({
     ctx.lineTo(playX, 8);
     ctx.closePath();
     ctx.fill();
-  }, [project.lines, waveformPeaks, totalWidth, pxPerSec, currentTime, selectedLineId, duration, uiTheme, dpr]);
+  }, [shownLines, waveformPeaks, totalWidth, pxPerSec, currentTime, selectedLineId, duration, uiTheme, dpr]);
 
   const getLocalCoords = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current;
@@ -243,44 +281,121 @@ export function Timeline({
     };
   };
 
-  const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const { x, y } = getLocalCoords(e.clientX, e.clientY);
-    const t = Math.max(0, Math.min(duration, x / pxPerSec));
-
-    if (y >= 94) {
-      // Hit test lyric blocks to focus line without modifying timing
-      const hit = project.lines.find((l) => {
-        const bx = l.startTime * pxPerSec;
-        const bw = Math.max(14, (l.endTime - l.startTime) * pxPerSec);
-        return x >= bx - 4 && x <= bx + bw + 4;
-      });
-      if (hit) {
-        onSelectLine(hit.id);
-      }
+  const hitLine = (x: number, y: number): { id: string; mode: DragMode } | null => {
+    if (y < BLOCK_TOP) return null;
+    // The selected line wins where blocks overlap, then whichever is drawn on top.
+    const candidates = [...project.lines].reverse();
+    const selected = candidates.find((l) => l.id === selectedLineId);
+    if (selected) candidates.unshift(selected);
+    for (const line of candidates) {
+      const left = line.startTime * pxPerSec;
+      const width = Math.max(14, (line.endTime - line.startTime) * pxPerSec);
+      if (x < left - 2 || x > left + width + 2) continue;
+      const edge = Math.min(EDGE_PX, width / 4);
+      const mode = x <= left + edge ? 'start' : x >= left + width - edge ? 'end' : 'move';
+      return { id: line.id, mode };
     }
+    return null;
+  };
 
+  const handleHover = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (dragRef.current || scrubbingRef.current) return;
+    const { x, y } = getLocalCoords(e.clientX, e.clientY);
+    const hit = hitLine(x, y);
+    e.currentTarget.style.cursor = !hit ? 'pointer' : hit.mode === 'move' ? 'grab' : 'ew-resize';
+  };
+
+  const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (e.button !== 0) return;
+    const { x, y } = getLocalCoords(e.clientX, e.clientY);
+    const hit = hitLine(x, y);
+    const line = hit && project.lines.find((l) => l.id === hit.id);
+    if (hit && line) {
+      // Commit what is being typed while it still belongs to the line it was typed for.
+      if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
+      onSelectLine(line.id);
+      const from = { start: line.startTime, end: line.endTime };
+      dragRef.current = { ...hit, ...from, from, grabX: x, moved: false };
+      return;
+    }
     scrubbingRef.current = true;
-    onSeek(t);
+    onSeek(Math.max(0, Math.min(duration, x / pxPerSec)));
+  };
+
+  const dragTo = (current: LineDrag, x: number): LineDrag => {
+    const lines = sortLines(project.lines);
+    const index = lines.findIndex((l) => l.id === current.id);
+    const prev = lines[index - 1];
+    const next = lines[index + 1];
+    const { from, mode } = current;
+    const delta = (x - current.grabX) / pxPerSec;
+    const snap = (sec: number) =>
+      Math.abs(sec - currentTime) * pxPerSec <= SNAP_PX ? currentTime : sec;
+    const clamp = (sec: number, min: number, max: number) =>
+      Math.max(min, Math.min(Math.max(min, max), sec));
+    // Dragging never carries a line past its neighbours, so the order stays as listed.
+    const earliest = prev ? prev.startTime + Math.min(MIN_LINE_SEC, from.start - prev.startTime) : 0;
+
+    if (mode === 'end') {
+      const latest = next && from.end <= next.startTime ? next.startTime : duration;
+      const end = clamp(snap(from.end + delta), from.start + MIN_LINE_SEC, latest);
+      return { ...current, moved: true, end };
+    }
+    const latest =
+      mode === 'start'
+        ? from.end - MIN_LINE_SEC
+        : next
+        ? next.startTime - Math.min(MIN_LINE_SEC, next.startTime - from.start)
+        : duration - MIN_LINE_SEC;
+    const start = clamp(snap(from.start + delta), earliest, latest);
+    const end = mode === 'start' ? from.end : start + from.end - from.start;
+    return { ...current, moved: true, start, end };
+  };
+
+  const onMoveRef = useRef((_x: number) => {});
+  onMoveRef.current = (x) => {
+    const current = dragRef.current;
+    if (current) {
+      if (current.moved) {
+        dragRef.current = dragTo(current, x);
+      } else {
+        if (Math.abs(x - current.grabX) < DRAG_START_PX) return;
+        // Pressing the block may just have committed a typed time, so the origin is read here.
+        const line = project.lines.find((l) => l.id === current.id);
+        if (!line) return;
+        const from = { start: line.startTime, end: line.endTime };
+        dragRef.current = dragTo({ ...current, ...from, from }, x);
+      }
+      setDrag(dragRef.current);
+    } else if (scrubbingRef.current) {
+      onSeek(Math.max(0, Math.min(duration, x / pxPerSec)));
+    }
+  };
+  const onReleaseRef = useRef(() => {});
+  onReleaseRef.current = () => {
+    const current = dragRef.current;
+    dragRef.current = null;
+    scrubbingRef.current = false;
+    if (!current) return;
+    setDrag(null);
+    if (current.moved) onChangeLineTime(current.id, current.start, current.end);
+    else onSeek(Math.max(0, Math.min(duration, current.grabX / pxPerSec)));
   };
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
-      if (!scrubbingRef.current) return;
-      const { x } = getLocalCoords(e.clientX, 0);
-      onSeek(Math.max(0, Math.min(duration, x / pxPerSec)));
+      if (dragRef.current || scrubbingRef.current) {
+        onMoveRef.current(getLocalCoords(e.clientX, 0).x);
+      }
     };
-
-    const onUp = () => {
-      scrubbingRef.current = false;
-    };
-
+    const onUp = () => onReleaseRef.current();
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
     return () => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
-  }, [duration, onSeek, pxPerSec]);
+  }, []);
 
   useEffect(() => {
     const container = scrollRef.current;
@@ -306,12 +421,12 @@ export function Timeline({
   }, []);
 
   return (
-    <div className="rounded-xl border border-white/[0.07] bg-[#0b101d] overflow-hidden">
+    <div className="shrink-0 rounded-xl border border-white/[0.07] bg-[#0b101d] overflow-hidden">
       <div className="flex items-center justify-between border-b border-white/[0.07] px-3 py-1.5 text-xs">
         <div className="flex items-center gap-2">
-          <span className="font-semibold text-slate-200">타임라인</span>
+          <span className="shrink-0 font-semibold text-slate-200">타임라인</span>
           <span className="hidden xl:inline text-[11px] text-slate-500">
-            휠 좌우 이동 · Ctrl+휠 확대 · 클릭 이동
+            소절을 끌면 이동, 양끝을 끌면 길이 조절
           </span>
         </div>
         <div className="flex items-center gap-1 text-slate-400">
@@ -323,8 +438,8 @@ export function Timeline({
           >
             <ZoomOut className="h-3.5 w-3.5" />
           </button>
-          <span className="w-12 text-center font-mono tabular-nums text-[11px] text-slate-300">
-            {pxPerSec}px/s
+          <span className="w-12 text-center tabular-nums text-[11px] text-slate-300">
+            {Math.round((pxPerSec / DEFAULT_PX_PER_SEC) * 100)}%
           </span>
           <button
             type="button"
@@ -344,6 +459,7 @@ export function Timeline({
           height={Math.round(canvasHeight * dpr)}
           style={{ width: totalWidth, height: canvasHeight }}
           onMouseDown={handleMouseDown}
+          onMouseMove={handleHover}
           className="block cursor-pointer"
         />
       </div>

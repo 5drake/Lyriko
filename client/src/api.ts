@@ -243,7 +243,7 @@ export async function translateLyricsSmart(payload: {
   youtubeVideoId?: string;
   lines: LyricLine[];
 }): Promise<SmartTranslateResult> {
-  requireWorker('웹 신뢰 번역');
+  requireWorker('웹 번역');
   return handleJson<SmartTranslateResult>(
     await fetch(workerUrl('/api/ai/translate-smart'), {
       method: 'POST',

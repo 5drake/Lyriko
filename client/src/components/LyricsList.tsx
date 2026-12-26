@@ -6,7 +6,7 @@ type StyleFlag = 'showFurigana' | 'showKoPron' | 'showTranslation';
 const FLAGS: Array<[StyleFlag, string]> = [
   ['showFurigana', '후리가나'],
   ['showKoPron', '발음'],
-  ['showTranslation', '해석'],
+  ['showTranslation', '번역'],
 ];
 
 interface LyricsListProps {

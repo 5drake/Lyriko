@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { FileText, Loader2, Search, X } from 'lucide-react';
+import { Loader2, X } from 'lucide-react';
 import type { LrcSearchResult } from '@shared/types';
 import { formatTime } from '@shared/timing';
 import { searchLyricsOnline } from '../api';
@@ -75,10 +75,7 @@ export function LyricsInputModal({
     >
       <div className="flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0d1322] shadow-2xl">
         <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-3.5">
-          <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-            <FileText className="h-4 w-4 text-sky-400" />
-            가사 넣기
-          </div>
+          <span className="text-sm font-semibold text-slate-100">가사 넣기</span>
           <button
             type="button"
             onClick={onClose}
@@ -97,7 +94,7 @@ export function LyricsInputModal({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               aria-label="가사 검색어"
-              placeholder="곡명 + 가수로 가사 검색"
+              placeholder="곡명과 가수"
               className="min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-black/40 px-3 py-2 text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none"
             />
             <button
@@ -105,11 +102,7 @@ export function LyricsInputModal({
               disabled={searching || !query.trim()}
               className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.06] px-3 py-2 font-semibold text-slate-100 hover:bg-white/[0.12] disabled:opacity-40 transition"
             >
-              {searching ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Search className="h-3.5 w-3.5" />
-              )}
+              {searching && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               가사 검색
             </button>
           </form>
@@ -128,15 +121,13 @@ export function LyricsInputModal({
                     onClick={() => setText(r.syncedLyrics || r.plainLyrics)}
                     className="flex w-full items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-black/30 px-3 py-1.5 text-left hover:border-sky-400/45 transition"
                   >
-                    <span className="min-w-0 truncate text-slate-200">
-                      {r.trackName}
-                      <span className="text-slate-400"> · {r.artistName}</span>
+                    <span className="flex min-w-0 items-baseline gap-2">
+                      <span className="truncate text-slate-200">{r.trackName}</span>
+                      <span className="truncate text-slate-400">{r.artistName}</span>
                     </span>
-                    <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-slate-400 tabular-nums">
+                    <span className="flex shrink-0 items-center gap-3 text-[11px] text-slate-400 tabular-nums">
                       {formatTime(r.duration)}
-                      <span className={r.hasSynced ? 'text-emerald-300' : 'text-amber-300'}>
-                        {r.hasSynced ? '싱크 있음' : '싱크 없음'}
-                      </span>
+                      <span>{r.hasSynced ? '싱크 있음' : '싱크 없음'}</span>
                     </span>
                   </button>
                 </li>
@@ -149,15 +140,15 @@ export function LyricsInputModal({
             value={text}
             onChange={(e) => setText(e.target.value)}
             aria-label="일본어 가사"
-            placeholder={'일본어 가사를 한 줄에 한 소절씩 붙여넣으세요.\n싱크가 있는 LRC · SRT 자막도 그대로 넣을 수 있습니다.'}
+            placeholder={'일본어 가사를 한 줄에 한 소절씩 붙여넣으세요.\nLRC나 SRT 자막을 넣으면 싱크도 함께 들어갑니다.'}
             className="w-full rounded-lg border border-white/[0.1] bg-black/40 p-3 leading-relaxed text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none"
           />
 
           {text.trim() && (
-            <p className={hasTiming ? 'text-emerald-300' : 'text-amber-300'}>
+            <p className={hasTiming ? 'text-slate-300' : 'text-amber-300'}>
               {hasTiming
-                ? '싱크 정보가 있어 줄마다 시간이 맞춰집니다.'
-                : '싱크 정보가 없어 시간을 고르게 나눕니다. 적용한 뒤 직접 맞춰 주세요.'}
+                ? '가사에 있는 싱크를 그대로 씁니다.'
+                : '싱크가 없어 소절 시간을 고르게 나눕니다. 넣은 뒤 직접 맞춰 주세요.'}
             </p>
           )}
           {error && (
@@ -181,7 +172,7 @@ export function LyricsInputModal({
             className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-sky-500 px-4 py-2 font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-40 transition"
           >
             {applying && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            {applying ? '발음 변환 중...' : '가사 적용'}
+            {applying ? '발음 변환 중...' : '가사 넣기'}
           </button>
         </div>
       </div>

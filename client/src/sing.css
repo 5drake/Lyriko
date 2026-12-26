@@ -298,6 +298,7 @@ html .sing .sing-stage-col .sing-seek input[type='range']::-moz-range-track {
   color: var(--ink3);
 }
 .sing-row-text .sing-synced {
+  margin-left: 10px;
   color: var(--ok);
 }
 .sing-go,
@@ -569,6 +570,9 @@ html .sing .sing-stage-col .sing-seek input[type='range']::-moz-range-track {
 }
 .sing[data-mobile] :is(.sing-tracks button, .sing-step button) {
   height: 44px;
+}
+.sing[data-mobile] .sing-steps:not(:has(> :nth-child(3))) button {
+  width: 44px;
 }
 .sing[data-mobile] .sing-hint .sing-link {
   height: 32px;

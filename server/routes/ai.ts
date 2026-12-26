@@ -314,7 +314,7 @@ aiRouter.post('/ai/translate-smart', async (req, res) => {
     res.json(result);
   } catch (err) {
     res.status(500).json({
-      error: `신뢰 번역 탐색 실패: ${err instanceof Error ? err.message : String(err)}`,
+      error: `번역을 찾지 못했습니다: ${err instanceof Error ? err.message : String(err)}`,
     });
   }
 });

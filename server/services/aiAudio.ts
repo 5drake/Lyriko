@@ -555,7 +555,7 @@ async function runAiAlignJob(
   const pyPath = findAiPythonPath();
   if (!pyPath || !fs.existsSync(ALIGN_SCRIPT_PATH)) {
     job.status = 'error';
-    job.error = '가사 강제 정렬 Python 환경을 찾을 수 없습니다.';
+    job.error = 'AI 싱크에 필요한 프로그램이 설치되지 않았습니다. 로컬 워커를 다시 실행해 주세요.';
     job.message = job.error;
     return;
   }
@@ -597,7 +597,8 @@ async function runAiAlignJob(
 
     if (exitCode !== 0 || !fs.existsSync(tmpOutJson)) {
       job.status = 'error';
-      job.error = `보컬 음소 가사 정렬 실패 (code ${exitCode}): ${stderrTail.slice(-350)}`;
+      console.error(`[ai-align] exited with ${exitCode}`, stderrTail);
+      job.error = 'AI 싱크를 맞추지 못했습니다. 자세한 내용은 로컬 워커 창에 있습니다.';
       job.message = job.error;
       return;
     }

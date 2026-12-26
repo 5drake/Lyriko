@@ -264,7 +264,8 @@ export function attachExportWebSocket(server: Server): void {
 
             ffmpegProc.stdin.on('error', (err) => {
               if (!cancelled && !finishing) {
-                safeSend({ type: 'error', message: `FFmpeg 입력 오류: ${err.message}` });
+                console.error('[export] ffmpeg stdin', err);
+                safeSend({ type: 'error', message: '영상을 만드는 중에 연결이 끊겼습니다.' });
               }
             });
 
@@ -285,9 +286,10 @@ export function attachExportWebSocket(server: Server): void {
                 }
               }
               cleanupPartial();
+              console.error(`[export] ffmpeg exited with ${code}`, stderrTail);
               safeSend({
                 type: 'error',
-                message: `FFmpeg 인코딩 실패 (code ${code}): ${stderrTail.slice(-400)}`,
+                message: '영상을 만들지 못했습니다. 자세한 내용은 로컬 워커 창에 있습니다.',
               });
             });
 
@@ -296,7 +298,7 @@ export function attachExportWebSocket(server: Server): void {
             cleanupPartial();
             safeSend({
               type: 'error',
-              message: `오디오 준비 실패: ${err instanceof Error ? err.message : String(err)}`,
+              message: `음원을 준비하지 못했습니다: ${err instanceof Error ? err.message : String(err)}`,
             });
           }
           return;

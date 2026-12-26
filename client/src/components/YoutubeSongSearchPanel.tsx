@@ -25,6 +25,7 @@ import {
   type YoutubeSearchCandidate,
   type YoutubeThreeTrackSearchResult,
 } from '../api';
+import { findSongs } from '../services/songMatch';
 
 type AudioSlotType = 'original' | 'mr' | 'karaoke';
 
@@ -462,13 +463,9 @@ export function YoutubeSongSearchPanel({
         if (byTitle) return byTitle;
       }
     }
-    const cleanQ = songQuery.trim().toLowerCase();
+    const cleanQ = songQuery.trim();
     if (cleanQ.length >= 2) {
-      const words = cleanQ.split(/\s+/).filter(Boolean);
-      const byQuery = libraryItems.find((it) => {
-        const hay = `${it.title} ${it.artist}`.toLowerCase();
-        return words.every((w) => hay.includes(w));
-      });
+      const byQuery = findSongs(libraryItems, cleanQ)[0];
       if (byQuery) return byQuery;
     }
     return null;

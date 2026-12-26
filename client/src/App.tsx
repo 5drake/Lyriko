@@ -24,13 +24,13 @@ import {
   type YoutubeSearchCandidate,
 } from './api';
 import { ExportModal } from './components/ExportModal';
-import { LeftSidebar } from './components/LeftSidebar';
 import { LyricInspector } from './components/LyricInspector';
 import { LyricsInputModal } from './components/LyricsInputModal';
 import {
   OnboardingTour,
   TOUR_STORAGE_KEY,
 } from './components/OnboardingTour';
+import { PublishButton } from './components/PublishButton';
 import {
   SettingsModal,
   type UiFontSizeMode,
@@ -38,19 +38,22 @@ import {
 } from './components/SettingsModal';
 import { SingView } from './components/SingView';
 import { StagePreview, type YoutubeTrackControls } from './components/StagePreview';
+import { StylePanel, type StylePreview } from './components/StylePanel';
 import { SongLibraryModal } from './components/SongLibraryModal';
 import { Timeline } from './components/Timeline';
 import { TopBar, type UiMode } from './components/TopBar';
 import { WorkerStatusModal } from './components/WorkerStatusModal';
 import type { WebSongPick } from './components/YoutubeSongSearchPanel';
 import { useSingSession } from './hooks/useSingSession';
+import { setLineTime, sortLines } from './services/lyricEdit';
+import { diffFromPublished, NO_DIFF, type PublishedSong } from './services/publishDiff';
 import type { RenderResources } from './engine/karaokeRenderer';
 import { analyzeAudioSpectrum } from './engine/spectrumAnalyzer';
 import { isUnplayableVideoError, YoutubeFallbackController } from './engine/youtubeIframeAudio';
 import {
-  getCommunityDbStatus,
   getLibraryRevisionDetail,
   getLibrarySongDetail,
+  getPublishedSong,
   listLibrarySongs,
   lookupSongAnalysis,
   publishSongAnalysis,
@@ -74,6 +77,7 @@ import {
   type SingSong,
   type SingTrack,
 } from './services/singList';
+import { isVideoFileName, newSongSettings } from './services/styles';
 import {
   findYoutubeAlternates,
   loadYoutubeAlternates,
@@ -203,12 +207,17 @@ function clearAudioElementSource(el: HTMLAudioElement | null): void {
 }
 
 export default function App() {
-  const [project, setProject] = useState<KaraokeProject>(() => createDefaultProject());
+  const [project, setProject] = useState<KaraokeProject>(() => {
+    const initial = createDefaultProject();
+    return { ...initial, settings: newSongSettings(initial.settings) };
+  });
+  const [stylePreview, setStylePreview] = useState<StylePreview | null>(null);
   const [currentTime, setCurrentTime] = useState(11.6);
   const [isPlaying, setIsPlaying] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [volume, setVolume] = useState(0.25);
   const [selectedLineId, setSelectedLineId] = useState<string | null>(null);
+  const [followPlayback, setFollowPlayback] = useState(true);
 
   const [audioBuffer, setAudioBuffer] = useState<AudioBuffer | null>(null);
   const [spectrum, setSpectrum] = useState<SpectrumData | undefined>(undefined);
@@ -259,6 +268,8 @@ export default function App() {
   const [libraryInitialQuery, setLibraryInitialQuery] = useState('');
   const [librarySearchNonce, setLibrarySearchNonce] = useState(0);
   const [libraryVersion, setLibraryVersion] = useState(0);
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [published, setPublished] = useState<PublishedSong | null>(null);
   const [libraryLoadingId, setLibraryLoadingId] = useState<string | null>(null);
   const [libraryLoadStatus, setLibraryLoadStatus] = useState('');
   const [isMobile, setIsMobile] = useState<boolean>(() => {
@@ -278,9 +289,6 @@ export default function App() {
   });
   const [workerHealth, setWorkerHealth] = useState<WorkerHealthResponse | null>(null);
   const [workerChecking, setWorkerChecking] = useState(true);
-  const [dbProvider, setDbProvider] = useState<'supabase' | 'local-cache'>(
-    () => getCommunityDbStatus().provider
-  );
 
   const [audioError, setAudioError] = useState('');
   const [audioProcessing, setAudioProcessing] = useState(false);
@@ -480,7 +488,6 @@ export default function App() {
       }
       workerWasOnlineRef.current = Boolean(res);
       if (!background) setWorkerChecking(false);
-      setDbProvider(getCommunityDbStatus().provider);
     },
     [showToast]
   );
@@ -731,7 +738,7 @@ export default function App() {
 
       const label = targetSlot === 'karaoke' ? '노래방' : 'MR';
       setMrSyncing(true);
-      setMrSyncStatus(`원곡·${label} 파형 정밀 싱크 분석 중...`);
+      setMrSyncStatus(`원곡과 ${label}의 싱크를 맞추는 중`);
       setAudioError('');
       try {
         const res = await autoSyncMrApi(targetAudioId, targetTrackId);
@@ -751,7 +758,7 @@ export default function App() {
           typeof overrideKeyShift === 'number' && Number.isFinite(overrideKeyShift)
             ? Math.max(-6, Math.min(6, Math.round(overrideKeyShift)))
             : keyShiftRef.current;
-        setMrSyncStatus(`${label} 오디오 사전 변환·준비 중...`);
+        setMrSyncStatus(`${label} 음원 준비하는 중`);
         const prepareArgs = {
           audioFileId: targetAudioId,
           mrAudioFileId: targetSlot === 'mr' ? targetTrackId : undefined,
@@ -769,13 +776,13 @@ export default function App() {
         );
 
         const sign = cleanOffset >= 0 ? '+' : '';
-        const warnSuffix = res.warning ? ` · ⚠ ${res.warning}` : '';
+        const warnSuffix = res.warning ? ` ${res.warning}` : '';
         setMrSyncStatus(
-          `${label} 자동 싱크 및 오디오 준비 완료 (${sign}${cleanOffset.toFixed(2)}초 · 일치도 ${res.confidence}%)${warnSuffix}`
+          `${label} 싱크를 맞췄습니다 (${sign}${cleanOffset.toFixed(2)}초).${warnSuffix}`
         );
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        setMrSyncStatus(`자동 싱크 실패: ${msg}`);
+        setMrSyncStatus(`싱크를 맞추지 못했습니다: ${msg}`);
         setAudioError(msg);
       } finally {
         setMrSyncing(false);
@@ -889,6 +896,7 @@ export default function App() {
     [loadSyncedSlotTrack]
   );
 
+  const loadedBgFileIdRef = useRef('');
   const loadBackgroundMedia = useCallback(
     (kind: 'image' | 'video', url: string) => {
       if (kind === 'image') {
@@ -925,8 +933,8 @@ export default function App() {
         !project.audioFileId &&
         !project.youtubeVideoId &&
         !isLocalMediaId(fileId);
-      markDirty();
-      setProject((prev) => ({
+      loadedBgFileIdRef.current = fileId;
+      updateProjectWithHistory((prev) => ({
         ...prev,
         settings: {
           ...prev.settings,
@@ -943,11 +951,29 @@ export default function App() {
     [
       handleAudioLoaded,
       loadBackgroundMedia,
-      markDirty,
+      updateProjectWithHistory,
       project.audioFileId,
       project.youtubeVideoId,
     ]
   );
+
+  // Undo and redo bring back only the file's id, so its picture has to be loaded again.
+  useEffect(() => {
+    const { bgFileId, bgFileName, bgType } = project.settings;
+    if (loadedBgFileIdRef.current === (bgFileId ?? '')) return;
+    loadedBgFileIdRef.current = bgFileId ?? '';
+    if (!bgFileId) return;
+    void (async () => {
+      const url = isLocalMediaId(bgFileId)
+        ? await loadLocalMediaUrl(bgFileId).catch(() => null)
+        : isWorkerOnline()
+        ? workerUrl(`/api/media/${bgFileId}`)
+        : null;
+      if (!url || projectRef.current.settings.bgFileId !== bgFileId) return;
+      const isVideo = bgType === 'video' || isVideoFileName(bgFileName);
+      loadBackgroundMedia(isVideo ? 'video' : 'image', url);
+    })();
+  }, [project.settings.bgFileId, loadBackgroundMedia]);
 
   // Auto-load album cover artwork when no custom background file is uploaded
   useEffect(() => {
@@ -1490,7 +1516,7 @@ export default function App() {
       }
       markDirty();
       setAiAligning(true);
-      setAiAlignStatus('보컬 음소 가사 싱크 정렬 준비 중...');
+      setAiAlignStatus('AI 싱크 준비하는 중');
       setAudioError('');
       try {
         const res = await alignLyricsWithAiProgress(
@@ -1499,7 +1525,7 @@ export default function App() {
             lines: targetLines,
           },
           (job) => {
-            setAiAlignStatus(job.message);
+            setAiAlignStatus(`AI 싱크 맞추는 중 ${Math.round(job.percent)}%`);
           }
         );
         setProject((prev) => ({
@@ -1509,13 +1535,9 @@ export default function App() {
         const shiftInfo =
           typeof res.stats.globalShiftSec === 'number' &&
           Math.abs(res.stats.globalShiftSec) >= 0.05
-            ? ` · 전체 ${res.stats.globalShiftSec > 0 ? '+' : ''}${res.stats.globalShiftSec.toFixed(2)}초 보정`
+            ? ` 전체를 ${res.stats.globalShiftSec > 0 ? '+' : ''}${res.stats.globalShiftSec.toFixed(2)}초 옮겼습니다.`
             : '';
-        const disambigInfo =
-          (res.stats.disambiguatedCount ?? 0) > 0
-            ? ` · 다중독음 ${res.stats.disambiguatedCount}건 자동 보정`
-            : '';
-        const baseStatus = `정렬 완료 (${res.stats.alignedLines}줄 · 음소 CTC 정렬${shiftInfo}${disambigInfo})`;
+        const baseStatus = `AI 싱크를 ${res.stats.alignedLines}소절에 맞췄습니다.${shiftInfo}`;
         setAiAlignStatus(baseStatus);
 
         const latest = projectRef.current;
@@ -1541,17 +1563,19 @@ export default function App() {
             {
               mode: 'auto',
               authorName: 'AI 자동 분석',
-              editNote: '초기 AI 음소 싱크',
+              editNote: 'AI 싱크',
             }
           ).then((pubRes) => {
-            setDbProvider(getCommunityDbStatus().provider);
             if (pubRes.ok && !pubRes.skipped) {
               setLibraryVersion((v) => v + 1);
-              setAiAlignStatus(`${baseStatus} · 라이브러리 자동 등록`);
+              if (pubRes.savedTo === 'supabase') {
+                setAiAlignStatus(`${baseStatus} 공유 라이브러리에 올렸습니다.`);
+              }
             }
           });
         }
       } catch (err) {
+        setAiAlignStatus('');
         setAudioError(err instanceof Error ? err.message : String(err));
       } finally {
         setAiAligning(false);
@@ -1581,7 +1605,7 @@ export default function App() {
       const snap = projectRef.current;
       const isCurrentSong = () =>
         !opts.youtubeVideoId || projectRef.current.youtubeVideoId === opts.youtubeVideoId;
-      setAiAlignStatus('공식 가사 검색 중...');
+      setAiAlignStatus('가사 찾는 중');
       setLyricsLoading(true);
       try {
         const targetDur =
@@ -1596,7 +1620,7 @@ export default function App() {
         if (!isCurrentSong()) return;
         const linesBefore = projectRef.current.lines;
         if (results.length === 0) {
-          setAiAlignStatus('자동 검색된 공식 가사가 없습니다.');
+          setAiAlignStatus('가사를 찾지 못했습니다.');
           showToast(
             singModeRef.current
               ? '가사를 찾지 못해 노래만 틉니다. 편집 모드에서 가사를 넣을 수 있습니다.'
@@ -1619,10 +1643,10 @@ export default function App() {
         const appliedArtist = preferred.artistName || opts.fallbackArtist || snap.artist;
         setAiAlignStatus(
           isWorkerOnline()
-            ? '공식 가사 변환 · 일본어 웹 후리가나 매칭 중...'
-            : '가사를 찾았습니다. 한국어 발음으로 바꾸는 중... (처음에는 사전을 받느라 조금 걸립니다)'
+            ? '한국어 발음으로 바꾸는 중'
+            : '한국어 발음으로 바꾸는 중입니다. 처음에는 일본어 사전을 받느라 조금 걸립니다.'
         );
-        const { lines, furiganaSource } = await convertJapaneseLyricsWithMeta({
+        const { lines } = await convertJapaneseLyricsWithMeta({
           rawText,
           duration: dur,
           longVowelMode: 'vowel',
@@ -1631,13 +1655,6 @@ export default function App() {
         });
         // Lyrics the user entered while this was running win over the automatic ones.
         if (!isCurrentSong() || projectRef.current.lines !== linesBefore) return;
-        const furiganaNote = furiganaSource?.matched
-          ? ` · ${furiganaSource.sourceLabel} 후리가나 ${
-              furiganaSource.overriddenSegments > 0
-                ? `${furiganaSource.overriddenSegments}건 보정`
-                : `${furiganaSource.verifiedSegments}건 검증`
-            }`
-          : '';
         let finalLines = lines;
         setProject((prev) => ({
           ...prev,
@@ -1653,9 +1670,7 @@ export default function App() {
 
         const targetVid = opts.youtubeVideoId || projectRef.current.youtubeVideoId;
         if (opts.autoTranslate) {
-          setAiAlignStatus(
-            `공식 가사 ${lines.length}줄 변환 완료${furiganaNote} · 신뢰 번역 찾는 중...`
-          );
+          setAiAlignStatus('번역 찾는 중');
           try {
             const transRes = await translateLyricsSmart({
               title: appliedTitle,
@@ -1688,7 +1703,7 @@ export default function App() {
             duration: dur,
           });
         } else {
-          setAiAlignStatus(`공식 가사 ${finalLines.length}줄 적용 완료${furiganaNote}!`);
+          setAiAlignStatus(`가사 ${finalLines.length}줄을 넣었습니다.`);
           showToast(
             preferred.hasSynced
               ? `가사 ${finalLines.length}줄을 줄 단위 싱크로 맞췄습니다`
@@ -1697,7 +1712,7 @@ export default function App() {
           );
         }
       } catch (err) {
-        const msg = `가사 자동 적용 실패: ${err instanceof Error ? err.message : String(err)}`;
+        const msg = `가사를 넣지 못했습니다: ${err instanceof Error ? err.message : String(err)}`;
         setAiAlignStatus(msg);
         if (isCurrentSong()) showToast(msg, { durationMs: 6000 });
       } finally {
@@ -1722,6 +1737,7 @@ export default function App() {
     setAudioError('');
     setIsPlaying(false);
     setCurrentTime(0);
+    setFollowPlayback(true);
     setMrSyncMonitorOriginal(false);
     setMrSyncStatus('');
     resolvedAudioSpecRef.current = '';
@@ -1842,9 +1858,11 @@ export default function App() {
 
       if (isCurrent && !isCurrent()) return;
       resetForNewSong();
+      loadedBgFileIdRef.current = bgFileId ?? '';
       singOnlyIdRef.current = singOnly ? saved.id : '';
       setProject({
         ...saved,
+        lines: sortLines(saved.lines),
         ...(track && { audioMode: availableTrack(saved, track) }),
         ...(uploadedAudioOnly && isWorkerOnline()
           ? {}
@@ -1861,7 +1879,8 @@ export default function App() {
       });
       setBgVideo(null);
       if (bgUrl) {
-        loadBackgroundMedia(bgType === 'video' ? 'video' : 'image', bgUrl);
+        const isVideo = bgType === 'video' || isVideoFileName(saved.settings.bgFileName);
+        loadBackgroundMedia(isVideo ? 'video' : 'image', bgUrl);
       } else if (bgFileId && saved.settings.albumArtUrl) {
         // The background lives on a worker that is off; keep the reference and show the cover.
         loadBackgroundMedia('image', saved.settings.albumArtUrl);
@@ -1946,6 +1965,7 @@ export default function App() {
         artworkUrl?: string;
       }
     ) => {
+      setFollowPlayback(true);
       const wasDemoOrEmpty =
         project.id === DEMO_PROJECT_ID || project.lines.length === 0;
       const isSameSong = project.youtubeVideoId === result.meta.videoId;
@@ -1976,7 +1996,7 @@ export default function App() {
         vocalFileId: undefined,
         vocalFileName: undefined,
         settings: {
-          ...prev.settings,
+          ...(isSameSong ? prev.settings : newSongSettings(prev.settings)),
           albumArtUrl:
             opts?.artworkUrl ||
             (isSameSong ? prev.settings.albumArtUrl : undefined) ||
@@ -1992,6 +2012,7 @@ export default function App() {
       }));
 
       if (mode === 'video') {
+        loadedBgFileIdRef.current = result.media.id;
         loadBackgroundMedia('video', result.media.url);
       }
 
@@ -2016,7 +2037,7 @@ export default function App() {
             mrSyncOffset: cached.record.mrSyncOffset ?? prev.mrSyncOffset,
             karaokeYoutubeId: cached.record.karaokeYoutubeId ?? prev.karaokeYoutubeId,
             karaokeSyncOffset: cached.record.karaokeSyncOffset ?? prev.karaokeSyncOffset,
-            lines: cached.record.lines,
+            lines: sortLines(cached.record.lines),
             settings: {
               ...prev.settings,
               albumArtUrl:
@@ -2027,9 +2048,8 @@ export default function App() {
           }));
           setSelectedLineId(cached.record.lines[0]?.id ?? null);
           setAiAlignStatus(
-            `공용 DB에서 즉시 불러왔습니다 · ${cached.record.lines.length}소절`
+            '공유 라이브러리에서 가사와 싱크를 불러왔습니다.'
           );
-          setDbProvider(getCommunityDbStatus().provider);
           return;
         }
       }
@@ -2091,7 +2111,6 @@ export default function App() {
           editNote: opts?.editNote,
         }
       );
-      setDbProvider(getCommunityDbStatus().provider);
       if (res.ok) {
         setLibraryVersion((v) => v + 1);
       }
@@ -2110,6 +2129,26 @@ export default function App() {
       project.youtubeVideoId,
       workerHealth?.gpu?.name,
     ]
+  );
+
+  useEffect(() => {
+    const videoId = project.youtubeVideoId;
+    if (singMode || !videoId) return;
+    let live = true;
+    getPublishedSong(videoId).then(
+      (record) => live && setPublished({ videoId, status: 'ready', record }),
+      () => live && setPublished({ videoId, status: 'unknown' })
+    );
+    return () => {
+      live = false;
+    };
+  }, [project.youtubeVideoId, singMode, libraryVersion]);
+
+  const publishedHere = published?.videoId === project.youtubeVideoId ? published : null;
+  const publishedRecord = publishedHere?.status === 'ready' ? publishedHere.record : null;
+  const publishDiff = useMemo(
+    () => (publishedRecord ? diffFromPublished(project, publishedRecord) : NO_DIFF),
+    [project, publishedRecord]
   );
 
   const openLibrarySong = useCallback(
@@ -2145,15 +2184,15 @@ export default function App() {
         audioMode: availableTrack(record, track),
         keyShift: 0,
         pitchNotes: [],
-        lines: record.lines,
+        lines: sortLines(record.lines),
         settings: {
-          ...prev.settings,
+          ...newSongSettings(prev.settings),
           albumArtUrl:
             record.artworkUrl || `https://i.ytimg.com/vi/${record.youtubeVideoId}/hqdefault.jpg`,
         },
       }));
       setSelectedLineId(record.lines[0]?.id ?? null);
-      setAiAlignStatus(`라이브러리 로드 완료 · ${record.lines.length}소절`);
+      setAiAlignStatus('');
       setLibraryModalOpen(false);
       if (isWorkerOnline()) void attachYoutubeTracks(record);
       return record;
@@ -2165,14 +2204,14 @@ export default function App() {
     async (song: Pick<LibrarySongSummary, 'youtubeVideoId' | 'title'>, revId?: string) => {
       if (libraryLoadingId) return;
       setLibraryLoadingId(song.youtubeVideoId);
-      setLibraryLoadStatus(`"${song.title}" 분석 데이터 불러오는 중...`);
+      setLibraryLoadStatus(`"${song.title}" 불러오는 중`);
       setAudioError('');
       try {
         await openLibrarySong(song.youtubeVideoId, { revId });
-        setLibraryLoadStatus(`"${song.title}" 불러오기 완료!`);
+        setLibraryLoadStatus(`"${song.title}"을(를) 불러왔습니다.`);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        setLibraryLoadStatus(`라이브러리 로드 오류: ${msg}`);
+        setLibraryLoadStatus(`불러오지 못했습니다: ${msg}`);
         setAudioError(msg);
       } finally {
         setLibraryLoadingId(null);
@@ -2213,7 +2252,7 @@ export default function App() {
         ...tracks,
         audioMode: availableTrack(tracks, track),
         settings: {
-          ...prev.settings,
+          ...newSongSettings(prev.settings),
           albumArtUrl:
             resolvedSong?.artworkUrl?.replace('100x100bb', '600x600bb') ||
             `https://i.ytimg.com/vi/${original.videoId}/hqdefault.jpg`,
@@ -2545,9 +2584,45 @@ export default function App() {
     [project.duration, handleSeek, playAudioScrubBlip]
   );
 
+  // Picking a line means working on it, so playback must not move the selection away.
+  const handleSelectLine = useCallback((id: string) => {
+    setSelectedLineId(id);
+    setFollowPlayback(false);
+  }, []);
+
+  const handleChangeLineTime = useCallback(
+    (id: string, start: number, end: number) =>
+      updateProjectWithHistory((prev) => ({
+        ...prev,
+        lines: setLineTime(prev.lines, id, start, end),
+      })),
+    [updateProjectWithHistory]
+  );
+
+  const handleStampLine = useCallback(
+    (edge: 'start' | 'end') => {
+      const { lines } = projectRef.current;
+      const line = lines.find((l) => l.id === selectedLineId) ?? lines[0];
+      if (!line) return;
+      handleSelectLine(line.id);
+      const time = currentTimeRef.current;
+      updateProjectWithHistory((prev) => ({
+        ...prev,
+        lines: setLineTime(
+          prev.lines,
+          line.id,
+          edge === 'start' ? time : line.startTime,
+          edge === 'end' ? time : line.endTime,
+          { allowOverlap: true }
+        ),
+      }));
+    },
+    [handleSelectLine, selectedLineId, updateProjectWithHistory]
+  );
+
   const tourVisible = tourOpen && !singMode;
 
-  // Global keyboard shortcuts: Ctrl/Cmd+K (search), Ctrl/Cmd+Z/Y (undo/redo), Space (play/pause), ArrowLeft/Right seek, Comma/Period 1-frame scrub
+  // Global keyboard shortcuts: Ctrl/Cmd+K (search), Ctrl/Cmd+Z/Y (undo/redo), Space (play/pause), ArrowLeft/Right seek, Comma/Period 1-frame scrub, brackets set the selected line's start/end to now
   useEffect(() => {
     const anyModalOpen =
       tourVisible ||
@@ -2555,7 +2630,8 @@ export default function App() {
       settingsOpen ||
       workerOpen ||
       exportOpen ||
-      lyricsInputOpen;
+      lyricsInputOpen ||
+      publishOpen;
     if (anyModalOpen) return;
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -2573,7 +2649,11 @@ export default function App() {
           else openSongSearchModal();
           return;
         }
-        if (isEditableTarget || singMode) return;
+        // Sliders and colour pickers have no text of their own to undo.
+        const hasOwnUndo =
+          isEditableTarget &&
+          !(target instanceof HTMLInputElement && ['range', 'color'].includes(target.type));
+        if (hasOwnUndo || singMode) return;
         if (lower === 'z') {
           e.preventDefault();
           if (e.shiftKey) handleRedo();
@@ -2601,6 +2681,9 @@ export default function App() {
         e.preventDefault();
         const frames = (e.shiftKey ? 5 : 1) * (e.code === 'Period' ? 1 : -1);
         handleStepFrame(frames);
+      } else if (!singMode && !e.repeat && (e.code === 'BracketLeft' || e.code === 'BracketRight')) {
+        e.preventDefault();
+        handleStampLine(e.code === 'BracketLeft' ? 'start' : 'end');
       }
     };
     window.addEventListener('keydown', onKey);
@@ -2614,9 +2697,11 @@ export default function App() {
     workerOpen,
     exportOpen,
     lyricsInputOpen,
+    publishOpen,
     handleTogglePlay,
     handleSeek,
     handleStepFrame,
+    handleStampLine,
     handleUndo,
     handleRedo,
     openSongSearchModal,
@@ -2697,12 +2782,22 @@ export default function App() {
         onOpenSongSearch={() => openSongSearchModal()}
         workerHealth={workerHealth}
         workerChecking={workerChecking}
-        dbProvider={dbProvider}
         onOpenWorkerModal={() => {
           setWorkerOpen(true);
           void refreshWorkerHealth();
         }}
         onOpenSettings={() => setSettingsOpen(true)}
+        publish={
+          <PublishButton
+            key={project.youtubeVideoId ?? ''}
+            project={project}
+            published={publishedHere}
+            diff={publishDiff}
+            onPublish={handlePublishCurrentSong}
+            onNotice={showToast}
+            onOpenChange={setPublishOpen}
+          />
+        }
       />
 
       <main className="flex flex-1 min-h-0 overflow-hidden">
@@ -2771,15 +2866,18 @@ export default function App() {
           />
         ) : (
           <>
-            <LeftSidebar
+            <StylePanel
               project={project}
+              backgroundImage={bgImage}
               onUpdateProject={updateProjectWithHistory}
               onBackgroundLoaded={handleBackgroundLoaded}
+              onPreview={setStylePreview}
             />
 
             <section className="flex flex-1 min-w-0 flex-col gap-2.5 overflow-y-auto bg-[#070b14] p-3">
               <StagePreview
                 project={project}
+                stylePreview={stylePreview}
                 currentTime={currentTime}
                 isPlaying={isPlaying}
                 playbackRate={playbackRate}
@@ -2810,7 +2908,7 @@ export default function App() {
                 onChangeVolume={setVolume}
                 onOpenSongSearch={() => openSongSearchModal()}
                 onUpdateProject={updateProjectWithHistory}
-                onSelectLine={setSelectedLineId}
+                onSelectLine={handleSelectLine}
               />
 
               <Timeline
@@ -2820,7 +2918,8 @@ export default function App() {
                 selectedLineId={selectedLineId}
                 uiTheme={uiTheme}
                 onSeek={handleSeek}
-                onSelectLine={setSelectedLineId}
+                onSelectLine={handleSelectLine}
+                onChangeLineTime={handleChangeLineTime}
               />
             </section>
 
@@ -2831,8 +2930,18 @@ export default function App() {
               isPlaying={isPlaying}
               aiAligning={aiAligning}
               aiAlignStatus={aiAlignStatus}
-              onSelectLine={setSelectedLineId}
+              aiAvailable={Boolean(workerHealth?.aiAudio)}
+              changedIds={publishDiff.changedIds}
+              following={followPlayback}
+              onChangeFollowing={setFollowPlayback}
+              onFollowLine={setSelectedLineId}
+              onSelectLine={handleSelectLine}
               onSeek={handleSeek}
+              onPlayFrom={(time) => {
+                handleSeek(time);
+                setAutoplayNonce((n) => n + 1);
+              }}
+              onTogglePlay={handleTogglePlay}
               onUpdateProject={updateProjectWithHistory}
               workerConnected={workerConnected}
               lyricsLoading={lyricsLoading}
@@ -2916,7 +3025,7 @@ export default function App() {
         uiFontSize={uiFontSize}
         onChangeTheme={setUiTheme}
         onChangeFontSize={setUiFontSize}
-        onOpenTour={handleOpenTour}
+        onOpenTour={isMobile ? undefined : handleOpenTour}
         onOpenWorkerModal={() => {
           setWorkerOpen(true);
           void refreshWorkerHealth();

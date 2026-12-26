@@ -16,11 +16,13 @@ export interface JpConvertRequest {
   duration: number;
   longVowelMode: 'vowel' | 'dash';
   lines?: JpConvertInputLine[];
+  titles?: string[];
 }
 
 export interface JpConvertResponse {
   id: number;
   lines?: LyricLine[];
+  readings?: string[];
   error?: string;
 }
 
@@ -28,7 +30,7 @@ let converter: Worker | null = null;
 let nextId = 1;
 const pending = new Map<
   number,
-  { resolve: (lines: LyricLine[]) => void; reject: (err: Error) => void }
+  { resolve: (res: JpConvertResponse) => void; reject: (err: Error) => void }
 >();
 
 function getConverter(): Worker {
@@ -37,11 +39,11 @@ function getConverter(): Worker {
     type: 'module',
   });
   created.onmessage = (event: MessageEvent<JpConvertResponse>) => {
-    const { id, lines, error } = event.data;
+    const { id, error } = event.data;
     const job = pending.get(id);
     pending.delete(id);
-    if (lines) job?.resolve(lines);
-    else job?.reject(new Error(error || '일본어 가사 변환에 실패했습니다.'));
+    if (error) job?.reject(new Error(error));
+    else job?.resolve(event.data);
   };
   created.onerror = () => {
     created.terminate();
@@ -55,25 +57,35 @@ function getConverter(): Worker {
   return created;
 }
 
-export function convertLyricsInBrowser(payload: {
-  rawText?: string;
-  duration?: number;
-  longVowelMode?: 'vowel' | 'dash';
-  lines?: JpConvertInputLine[];
-}): Promise<LyricLine[]> {
+function request(payload: Omit<JpConvertRequest, 'id' | 'dicPath'>): Promise<JpConvertResponse> {
   // kuromoji joins this with path.join(), which would collapse the "//" of an absolute URL
   const dicPath = new URL(`${import.meta.env.BASE_URL}kuromoji-dict/`, window.location.href)
     .pathname;
   return new Promise((resolve, reject) => {
     const id = nextId++;
     pending.set(id, { resolve, reject });
-    getConverter().postMessage({
-      id,
-      dicPath,
-      rawText: payload.rawText,
-      duration: Number(payload.duration) > 0 ? Number(payload.duration) : 240,
-      longVowelMode: payload.longVowelMode === 'dash' ? 'dash' : 'vowel',
-      lines: payload.lines,
-    } satisfies JpConvertRequest);
+    getConverter().postMessage({ ...payload, id, dicPath } satisfies JpConvertRequest);
   });
+}
+
+export async function convertLyricsInBrowser(payload: {
+  rawText?: string;
+  duration?: number;
+  longVowelMode?: 'vowel' | 'dash';
+  lines?: JpConvertInputLine[];
+}): Promise<LyricLine[]> {
+  const { lines } = await request({
+    rawText: payload.rawText,
+    duration: Number(payload.duration) > 0 ? Number(payload.duration) : 240,
+    longVowelMode: payload.longVowelMode === 'dash' ? 'dash' : 'vowel',
+    lines: payload.lines,
+  });
+  if (!lines) throw new Error('일본어 가사 변환에 실패했습니다.');
+  return lines;
+}
+
+export async function readTitlesInBrowser(titles: string[]): Promise<string[]> {
+  const { readings } = await request({ titles, duration: 0, longVowelMode: 'vowel' });
+  if (!readings) throw new Error('곡 제목의 발음을 읽지 못했습니다.');
+  return readings;
 }

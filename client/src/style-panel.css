@@ -1,0 +1,437 @@
+:is(.deco, .lyr) {
+  --panel: #0d1322;
+  --sunk: rgba(255, 255, 255, 0.05);
+  --button: rgba(255, 255, 255, 0.05);
+  --line: rgba(255, 255, 255, 0.12);
+  --line-strong: rgba(255, 255, 255, 0.24);
+  --ink: #f1f5f9;
+  --ink2: #cbd5e1;
+  --ink3: #94a3b8;
+  --accent: #38bdf8;
+  --accent-soft: rgba(14, 165, 233, 0.2);
+  --solid: #0369a1;
+  --solid-hover: #075985;
+  --off: #475569;
+  --bad: #fda4af;
+  --fs: 1;
+}
+.deco {
+  display: flex;
+  flex: none;
+  min-height: 0;
+  color: var(--ink);
+  font-size: calc(14px * var(--fs));
+  line-height: 1.45;
+}
+html[data-theme='light'] :is(.deco, .lyr) {
+  --panel: #fff;
+  --sunk: #f1f5f9;
+  --button: #fff;
+  --line: #cbd5e1;
+  --line-strong: #94a3b8;
+  --ink: #0f172a;
+  --ink2: #334155;
+  --ink3: #475569;
+  --accent: #0369a1;
+  --accent-soft: #e0f2fe;
+  --off: #94a3b8;
+  --bad: #be123c;
+}
+html[data-font-size='normal'] :is(.deco, .lyr) {
+  --fs: 0.94;
+}
+html[data-font-size='xlarge'] :is(.deco, .lyr) {
+  --fs: 1.1;
+}
+.deco button {
+  cursor: pointer;
+}
+.deco button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.deco :is(button, select, input):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.deco svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+
+.deco-rail {
+  width: 68px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 6px;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+.deco-rail button {
+  height: 60px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border-radius: 10px;
+  color: var(--ink3);
+  font-size: calc(12.5px * var(--fs));
+  font-weight: 600;
+}
+.deco-rail button:hover {
+  background: var(--sunk);
+  color: var(--ink);
+}
+.deco-rail button[aria-expanded='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.deco-panel {
+  width: 324px;
+  flex: none;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+.deco-panel header {
+  flex: none;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px 0 18px;
+}
+.deco-panel h2 {
+  font-size: calc(16px * var(--fs));
+  font-weight: 700;
+}
+.deco-close {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--ink3);
+}
+.deco-close:hover {
+  background: var(--sunk);
+  color: var(--ink);
+}
+.deco-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 4px 8px 24px 18px;
+}
+.deco-panel h3 {
+  margin: 22px 0 10px;
+  font-size: calc(13.5px * var(--fs));
+  font-weight: 700;
+  color: var(--ink2);
+}
+.deco-scroll > h3:first-child {
+  margin-top: 2px;
+}
+.deco-panel b {
+  font-weight: 700;
+}
+
+.deco-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 12px;
+}
+.deco-line + .deco-cards {
+  margin: 6px 0 18px;
+}
+.deco-card {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+  font-size: calc(13px * var(--fs));
+  font-weight: 600;
+  color: var(--ink2);
+}
+.deco-thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  margin-bottom: 6px;
+  border-radius: 8px;
+  object-fit: cover;
+  background: #0b1220;
+  outline: 1px solid var(--line);
+}
+.deco-card:hover .deco-thumb {
+  outline: 2px solid var(--line-strong);
+}
+.deco-card[aria-pressed='true'] {
+  color: var(--accent);
+}
+.deco-card[aria-pressed='true'] .deco-thumb {
+  outline: 3px solid var(--accent);
+}
+.deco-upload {
+  display: grid;
+  place-items: center;
+  background: var(--sunk);
+  color: var(--ink3);
+}
+.deco-mine {
+  position: relative;
+  min-width: 0;
+}
+.deco-delete {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  min-width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  padding: 0 5px;
+  border-radius: 7px;
+  background: rgba(2, 6, 23, 0.82);
+  color: #fff;
+  font-size: calc(12px * var(--fs));
+  font-weight: 600;
+  opacity: 0;
+}
+.deco-delete svg {
+  width: 15px;
+  height: 15px;
+}
+.deco-mine:is(:hover, :focus-within) .deco-delete {
+  opacity: 1;
+}
+
+.deco-note {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 18px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--sunk);
+  color: var(--ink2);
+}
+.deco-note :is(div, form) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.deco-note input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+}
+.deco-button {
+  flex: none;
+  height: 36px;
+  padding: 0 13px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--button);
+  color: var(--ink2);
+  font-size: calc(13px * var(--fs));
+  font-weight: 600;
+  white-space: nowrap;
+}
+.deco-button:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.deco-after {
+  margin-top: 16px;
+}
+.deco-primary {
+  border-color: transparent;
+  background: var(--solid);
+  color: #fff;
+}
+.deco-primary:hover:not(:disabled) {
+  background: var(--solid-hover);
+  color: #fff;
+}
+.deco-field {
+  display: grid;
+  gap: 6px;
+  margin: 22px 0 16px;
+  color: var(--ink3);
+}
+.deco-field select {
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.deco-layers {
+  border-top: 1px solid var(--line);
+}
+.deco-layers > div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.deco-layers > div[data-off] > b {
+  color: var(--ink3);
+  font-weight: 400;
+}
+.deco-options {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.deco-palettes + .deco-options {
+  margin-top: 14px;
+}
+.deco-color {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink2);
+  font-size: calc(13px * var(--fs));
+  cursor: pointer;
+}
+.deco-color input {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+}
+.deco-color input::-webkit-color-swatch {
+  border-radius: 50%;
+}
+.deco-switch {
+  position: relative;
+  width: 42px;
+  height: 24px;
+  flex: none;
+  border-radius: 12px;
+  background: var(--off);
+}
+.deco-switch::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+}
+.deco-switch[aria-checked='true'] {
+  background: var(--solid);
+}
+.deco-switch[aria-checked='true']::after {
+  left: 21px;
+}
+.deco-choice {
+  display: flex;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--sunk);
+}
+.deco-choice button {
+  padding: 4px 11px;
+  border-radius: 6px;
+  color: var(--ink3);
+  font-size: calc(13px * var(--fs));
+  font-weight: 600;
+  white-space: nowrap;
+}
+.deco-choice button:hover {
+  color: var(--ink);
+}
+.deco-choice button[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.deco-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+}
+.deco-file {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--ink2);
+}
+.deco-slider {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px;
+  margin-top: 14px;
+}
+.deco-slider output {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.deco-slider input {
+  grid-column: 1 / -1;
+  width: 100%;
+  accent-color: var(--accent);
+}
+.deco-palettes {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.deco-palettes button {
+  height: 40px;
+  border-radius: 8px;
+  outline: 1px solid var(--line);
+}
+.deco-palettes button:hover {
+  outline: 2px solid var(--line-strong);
+}
+.deco-palettes button[aria-pressed='true'] {
+  outline: 3px solid var(--accent);
+}
+.deco-error {
+  margin-top: 12px;
+  color: var(--bad);
+}
+
+.stage-preview-name {
+  position: absolute;
+  left: 16px;
+  top: 16px;
+  padding: 6px 13px;
+  border-radius: 20px;
+  background: rgba(2, 6, 23, 0.86);
+  color: #fff;
+  font-size: 14px;
+}

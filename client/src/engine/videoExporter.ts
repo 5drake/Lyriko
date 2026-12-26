@@ -101,7 +101,7 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
   canvas.height = STAGE_HEIGHT;
   const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) {
-    throw new Error('2D 캔버스 컨텍스트를 생성할 수 없습니다.');
+    throw new Error('이 브라우저에서는 영상을 만들 수 없습니다.');
   }
 
   // Clone video element for deterministic seeking without interrupting UI
@@ -145,7 +145,7 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
     signal.addEventListener('abort', abortHandler, { once: true });
 
     ws.onerror = () => {
-      reject(new Error('서버 WebSocket 연결 오류가 발생했습니다.'));
+      reject(new Error('로컬 워커와 연결이 끊겼습니다. 워커를 다시 실행한 뒤 내보내 주세요.'));
     };
 
     ws.onclose = () => {
@@ -157,7 +157,7 @@ export async function exportProjectToMp4(options: ExportOptions): Promise<Export
       const msg = JSON.parse(event.data) as ExportProgressMessage;
 
       if (msg.type === 'error') {
-        reject(new Error(msg.message || '서버 인코딩 오류가 발생했습니다.'));
+        reject(new Error(msg.message || '영상을 만들지 못했습니다.'));
         ws.close();
         return;
       }

@@ -1,22 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  Cpu,
-  Globe,
-  Sparkles,
-  X,
-} from 'lucide-react';
+import { X } from 'lucide-react';
 
 export const TOUR_STORAGE_KEY = 'utakana_tour_done_v1';
-
-type WorkerRequirement = 'none' | 'worker' | 'mixed';
 
 interface TourPoint {
   label: string;
   text: string;
-  worker?: WorkerRequirement;
+  needsWorker?: boolean;
 }
 
 interface TourStep {
@@ -32,159 +22,133 @@ interface TourStep {
   shortcuts?: Array<{ keyLabel: string; action: string }>;
 }
 
-const WORKER_TAG_META: Record<
-  WorkerRequirement,
-  { label: string; className: string }
-> = {
-  none: {
-    label: '워커 불필요',
-    className:
-      'border-emerald-400/35 bg-emerald-500/10 text-emerald-300',
-  },
-  worker: {
-    label: '워커 필요',
-    className: 'border-sky-400/35 bg-sky-500/15 text-sky-300',
-  },
-  mixed: {
-    label: '음원 연결 시 필요',
-    className: 'border-violet-400/35 bg-violet-500/15 text-violet-300',
-  },
-};
-
 const TOUR_STEPS: TourStep[] = [
   {
     id: 'overview',
     target: null,
-    title: '1. Lyriko 한눈에 보기',
+    title: 'Lyriko 사용법',
     subtitle:
-      '일본어 노래의 후리가나·한국어 발음·해석·AI 싱크를 한 화면에서 완성하고 Full HD 가라오케 영상(MP4)으로 만드는 스튜디오입니다.',
+      '일본어 노래 가사에 한국어 발음과 번역을 붙여 부르고, 노래방 영상으로 저장할 수 있습니다.',
     overviewComparison: {
       webOnly: [
-        '새 곡 검색 · 가사와 발음 자동 입력',
-        '원곡 · MR · 노래방 YouTube 재생',
-        '가사 · 싱크 수정, 스타일, 자동 저장',
+        '새 곡 검색',
+        '가사와 발음 자동 입력',
+        '가사, 싱크, 스타일 편집',
+        '라이브러리에 올리기',
       ],
-      withWorker: [
-        '음원 내려받기 · AI 단어 싱크 · 자동 번역',
-        '보컬 분리 · 음소 싱크 · 키(±6) 조절',
-        '1프레임 오디오 스크럽 & 1080p MP4 저장',
-      ],
+      withWorker: ['음원 내려받기', 'AI 싱크', '키 조절', 'MP4 내보내기'],
     },
     points: [
       {
-        label: '추천 시작 순서',
-        text: '곡 검색·불러오기 → 발음·단어 싱크 확인 → 스타일 꾸미기 → MP4 내보내기',
+        label: '작업 순서',
+        text: '곡을 찾고, 발음과 싱크를 고치고, 스타일을 정한 뒤 MP4로 내보냅니다.',
       },
     ],
   },
   {
     id: 'worker',
     target: '[data-tour="worker-btn"]',
-    title: '2. 로컬 워커 상태 & 역할 구분',
+    title: '로컬 워커',
     points: [
       {
-        label: '웹 단독 모드',
-        text: '워커 없이도 새 곡을 시작하거나 공유 라이브러리 곡을 열어 YouTube로 들으며 편집할 수 있습니다.',
-        worker: 'none',
+        label: '설치',
+        text: '이 버튼을 누르면 설치 방법과 필요한 PC 사양이 나옵니다. Windows PC에서 쓸 수 있습니다.',
       },
       {
-        label: '로컬 GPU 워커',
-        text: '음원 다운로드·AI 보컬 분리·단어 싱크·키(±6)·MP4 저장은 내 PC 자원을 쓰는 워커가 필요합니다.',
-        worker: 'worker',
-      },
-      {
-        label: '무설치 & 100% 삭제',
-        text: '포터블 ZIP(Lyriko-Worker.bat)으로 폴더 안에서만 실행되며, 폴더를 지우면 흔적 없이 삭제됩니다.',
+        label: '연결',
+        text: '내 PC에서 Lyriko-Worker.bat을 실행하면 자동으로 연결됩니다.',
       },
     ],
   },
   {
     id: 'search',
     target: '[data-tour="topbar-song-search"]',
-    title: '3. 곡 검색 · 공유 라이브러리',
+    title: '곡 찾기',
     points: [
       {
         label: '새 곡 검색',
-        text: '원곡·MR·노래방 영상을 고르고 [바로 시작]을 누르면 가사와 한국어 발음이 줄 단위 싱크로 들어갑니다. 워커를 켜고 가져오면 AI 단어 싱크까지 맞춰 공유 라이브러리에 자동 등록합니다.',
-        worker: 'none',
+        text: '영상을 고르고 시작하면 가사와 발음이 소절 단위 싱크로 들어갑니다. 로컬 워커가 연결되어 있으면 음원까지 가져와 AI 싱크를 맞추고, 공유 라이브러리에 없는 곡이면 자동으로 올립니다.',
       },
       {
         label: '공유 라이브러리',
-        text: '다른 사용자가 맞춘 곡을 불러오면 가사·발음·싱크와 함께 YouTube 음원이 연결되어 바로 재생할 수 있습니다.',
-        worker: 'none',
+        text: '다른 사용자가 올린 곡을 가사, 발음, 싱크까지 불러옵니다.',
       },
       {
         label: '내 작업',
-        text: '편집한 곡은 이 브라우저에 자동 저장되며, 다음에 열면 이어서 작업할 수 있습니다.',
-        worker: 'none',
+        text: '편집한 곡은 이 브라우저에 자동 저장됩니다.',
       },
       {
-        label: '수정본 올리기 · 커뮤니티 기여',
-        text: '불러온 곡의 발음·해석·싱크를 다듬은 뒤 상단 [수정본 올리기]로 등록하면 새 버전(v2…)으로 모두와 공유되며 이전 버전은 기록에 안전하게 보존됩니다.',
-        worker: 'none',
+        label: '라이브러리에 올리기',
+        text: '오른쪽 위 [수정본 올리기]를 누르면 고친 발음, 번역, 싱크를 새 버전으로 공유합니다. 이전 버전도 남습니다.',
       },
     ],
-    shortcuts: [{ keyLabel: 'Ctrl + K', action: '검색 · 라이브러리 열기' }],
+    shortcuts: [{ keyLabel: 'Ctrl + K', action: '곡 검색' }],
   },
   {
     id: 'preview',
     target: '[data-tour="stage-preview"]',
-    title: '4. 미리보기 · 재생 · 정밀 스크럽',
+    title: '재생',
     points: [
       {
-        label: '재생 · 트랙 · 배속',
-        text: '원곡·MR·노래방 전환과 배속 조절은 웹에서도 즉시 동작하며, 키(±6)·1프레임 오디오 스크럽은 워커 연결 시 지원됩니다.',
-        worker: 'none',
+        label: '음원',
+        text: '원곡, MR, 노래방 중에서 고릅니다.',
       },
       {
-        label: 'MR 싱크 맞춤 · 겹쳐 듣기',
-        text: '음원 파형 분석 기반 MR 자동 싱크 및 실시간 키 변환은 로컬 워커에서 처리합니다.',
-        worker: 'worker',
+        label: '키',
+        text: 'MR과 노래방에서 위아래로 6키까지 바꿉니다.',
+        needsWorker: true,
+      },
+      {
+        label: 'MR 싱크',
+        text: '[자동 맞춤]으로 원곡에 맞추고, [겹쳐 듣기]로 확인합니다.',
+        needsWorker: true,
       },
     ],
     shortcuts: [
-      { keyLabel: '화면 클릭 / Space', action: '재생·정지' },
-      { keyLabel: '← / →', action: '5초 (Shift 1초)' },
-      { keyLabel: ', / .', action: '1프레임 (+소리)' },
-      { keyLabel: 'Ctrl + Z / Y', action: '실행 취소' },
+      { keyLabel: 'Space', action: '재생 / 일시정지' },
+      { keyLabel: '← / →', action: '5초 이동' },
+      { keyLabel: ', / .', action: '1프레임 이동' },
+      { keyLabel: '[ / ]', action: '소절 시작 / 끝을 지금으로' },
+      { keyLabel: 'Ctrl + Z', action: '실행 취소' },
     ],
   },
   {
     id: 'inspector',
     target: '[data-tour="lyric-inspector"]',
-    title: '5. 가사 · 발음 · 단어 싱크 편집',
+    title: '가사 편집',
     points: [
       {
-        label: '발음 · 다중독음',
-        text: '독음 후보 칩을 클릭해 1초 만에 바꾸고, 후리가나를 고치면 한국어 발음이 즉시 다시 계산됩니다.',
-        worker: 'none',
+        label: '발음',
+        text: '소절을 누르면 펼쳐집니다. 단어를 누르고 후리가나를 고치면 발음도 바뀝니다. 읽는 법이 여러 개면 후보를 눌러 고릅니다.',
       },
       {
-        label: '소절 · 단어 싱크',
-        text: '소절 ±0.1s 버튼과 단어 청크의 ▶ 이동 · ⏱ 현재 시각 스탬프로 세밀하게 교정합니다.',
-        worker: 'none',
+        label: '소절 싱크',
+        text: '노래를 들으며 시작과 끝의 [지금]을 누르거나, 타임라인에서 소절을 끌어 맞춥니다. [따라가기]를 켜면 재생 중인 소절이 펼쳐집니다.',
       },
       {
-        label: 'AI 싱크 재정렬',
-        text: '상단 [싱크] 메뉴의 AI 다시 맞추기는 음원 분석 워커가 연결된 상태에서 동작합니다.',
-        worker: 'worker',
+        label: '순서 바꾸기',
+        text: '목록에서 소절을 끌어 옮깁니다. 시간 자리는 그대로 있고 가사만 바뀝니다.',
+      },
+      {
+        label: 'AI 싱크',
+        text: '[도구]에서 [AI 싱크 맞추기]를 누르면 단어까지 맞춥니다.',
+        needsWorker: true,
       },
     ],
   },
   {
     id: 'export',
     target: '[data-tour="sidebar-style"]',
-    title: '6. 스타일 꾸미기 & MP4 저장',
+    title: '꾸미기와 MP4 내보내기',
     points: [
       {
-        label: '스타일 (테마·가사·배경)',
-        text: '6종 테마 프리셋·와이프 효과·4색 컬러·배경 루프·비주얼라이저를 브라우저에서 즉시 꾸밀 수 있습니다.',
-        worker: 'none',
+        label: '꾸미기',
+        text: '테마, 글자, 배경, 효과를 눌러 화면을 바꿉니다. 마음에 드는 모습은 내 스타일로 저장합니다.',
       },
       {
-        label: 'Full HD MP4 저장',
-        text: '우상단 [MP4 내보내기] 버튼으로 1080p 초경량(약 40~50MB) 또는 60fps 고화질 영상을 생성합니다.',
-        worker: 'worker',
+        label: 'MP4 내보내기',
+        text: '오른쪽 위 [MP4 내보내기]를 누르면 1920 × 1080 영상으로 저장합니다.',
+        needsWorker: true,
       },
     ],
   },
@@ -303,11 +267,8 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1366;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 820;
   const cardW = Math.min(step.overviewComparison ? 492 : 356, vw - 24);
-  const estCardH = step.overviewComparison
-    ? 370
-    : step.shortcuts && step.shortcuts.length > 2
-    ? 305
-    : 265;
+  const shortcutsH = !step.shortcuts ? 0 : step.shortcuts.length > 2 ? 70 : 40;
+  const estCardH = step.overviewComparison ? 450 : 156 + step.points.length * 90 + shortcutsH;
 
   let cardLeft = clamp((vw - cardW) / 2, 12, vw - cardW - 12);
   let cardTop = clamp((vh - estCardH) / 2, 12, vh - estCardH - 12);
@@ -344,7 +305,7 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
       className="fixed inset-0 z-[70]"
       role="dialog"
       aria-modal="true"
-      aria-label="Lyriko 사용법 튜토리얼"
+      aria-label="Lyriko 사용법"
     >
       {/* Dimmed backdrop when target isn't spotlighted */}
       {!spot && (
@@ -368,8 +329,7 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
               top: spot.top,
               width: spot.width,
               height: spot.height,
-              boxShadow:
-                '0 0 0 9999px rgba(4, 8, 18, 0.74), 0 0 28px rgba(56, 189, 248, 0.35)',
+              boxShadow: '0 0 0 9999px rgba(4, 8, 18, 0.74)',
             }}
           />
         </>
@@ -377,91 +337,69 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
 
       {/* Floating Guide Card */}
       <div
-        className="fixed z-10 rounded-2xl border border-sky-400/35 bg-[#0d1424] p-4 text-xs shadow-2xl"
+        className="fixed z-10 overflow-y-auto rounded-2xl border border-white/[0.1] bg-[#0d1424] p-4 text-xs shadow-2xl"
         style={{
           left: cardLeft,
           top: cardTop,
           width: cardW,
+          maxHeight: vh - cardTop - 12,
         }}
       >
         <div className="flex items-center justify-between gap-2 mb-2">
-          <span className="inline-flex items-center gap-1 rounded-full border border-sky-400/30 bg-sky-500/15 px-2.5 py-0.5 text-[10.5px] font-semibold text-sky-300">
-            <Sparkles className="h-3 w-3" />
-            STEP {stepIdx + 1} / {TOUR_STEPS.length}
+          <span className="text-[11px] text-slate-400 tabular-nums">
+            {stepIdx + 1} / {TOUR_STEPS.length}
           </span>
           <button
             type="button"
             onClick={finishTour}
             className="rounded-lg p-1 text-slate-400 hover:bg-white/[0.08] hover:text-white transition"
-            title="튜토리얼 닫기"
+            title="사용법 닫기"
           >
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
 
-        <h3 className="text-sm font-bold text-white mb-1.5">{step.title}</h3>
+        <h3 className="text-sm font-semibold text-white mb-1.5">{step.title}</h3>
         {step.subtitle && (
-          <p className="text-[11.5px] leading-relaxed text-slate-300 mb-3">
+          <p className="text-xs leading-relaxed text-slate-300 mb-3">
             {step.subtitle}
           </p>
         )}
 
         {step.overviewComparison && (
           <div className="mb-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <div className="rounded-xl border border-emerald-400/30 bg-emerald-500/[0.07] p-2.5 space-y-1.5">
-              <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-300">
-                <Globe className="h-3.5 w-3.5 shrink-0" />
-                <span>워커 없이 바로 가능</span>
-              </div>
-              <ul className="space-y-1 text-[11px] text-slate-200 leading-snug">
+            <div className="rounded-xl border border-white/[0.08] bg-black/25 p-2.5 space-y-1.5">
+              <div className="font-semibold text-slate-100">로컬 워커 없이 되는 기능</div>
+              <ul className="space-y-1 text-slate-300">
                 {step.overviewComparison.webOnly.map((item) => (
-                  <li key={item} className="flex items-start gap-1.5">
-                    <span className="mt-1.5 h-1 w-1 rounded-full bg-emerald-400 shrink-0" />
-                    <span>{item}</span>
-                  </li>
+                  <li key={item}>{item}</li>
                 ))}
               </ul>
             </div>
 
-            <div className="rounded-xl border border-sky-400/30 bg-sky-500/[0.07] p-2.5 space-y-1.5">
-              <div className="flex items-center gap-1.5 text-[11px] font-bold text-sky-300">
-                <Cpu className="h-3.5 w-3.5 shrink-0" />
-                <span>로컬 워커 연결 시</span>
-              </div>
-              <ul className="space-y-1 text-[11px] text-slate-200 leading-snug">
+            <div className="rounded-xl border border-white/[0.08] bg-black/25 p-2.5 space-y-1.5">
+              <div className="font-semibold text-slate-100">로컬 워커가 필요한 기능</div>
+              <ul className="space-y-1 text-slate-300">
                 {step.overviewComparison.withWorker.map((item) => (
-                  <li key={item} className="flex items-start gap-1.5">
-                    <span className="mt-1.5 h-1 w-1 rounded-full bg-sky-400 shrink-0" />
-                    <span>{item}</span>
-                  </li>
+                  <li key={item}>{item}</li>
                 ))}
               </ul>
             </div>
           </div>
         )}
 
-        <ul className="space-y-2 text-[11.5px] leading-snug text-slate-300">
-          {step.points.map((pt) => {
-            const tag = pt.worker ? WORKER_TAG_META[pt.worker] : null;
-            return (
-              <li key={pt.label} className="flex items-start gap-2">
-                <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-sky-400 shrink-0" />
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <strong className="font-semibold text-white">{pt.label}</strong>
-                    {tag && (
-                      <span
-                        className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[9.5px] font-semibold leading-none ${tag.className}`}
-                      >
-                        {tag.label}
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-slate-300 mt-0.5 leading-relaxed">{pt.text}</div>
-                </div>
-              </li>
-            );
-          })}
+        <ul className="space-y-2 text-xs">
+          {step.points.map((pt) => (
+            <li key={pt.label}>
+              <div className="flex flex-wrap items-baseline gap-x-2">
+                <strong className="font-semibold text-white">{pt.label}</strong>
+                {pt.needsWorker && (
+                  <span className="text-[11px] text-slate-400">로컬 워커 필요</span>
+                )}
+              </div>
+              <div className="text-slate-300 mt-0.5 leading-relaxed">{pt.text}</div>
+            </li>
+          ))}
         </ul>
 
         {step.shortcuts && step.shortcuts.length > 0 && (
@@ -469,9 +407,9 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
             {step.shortcuts.map((sc) => (
               <span
                 key={sc.keyLabel}
-                className="inline-flex items-center gap-1 rounded-md border border-white/[0.09] bg-black/40 px-2 py-0.5 text-[10.5px]"
+                className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.09] bg-black/40 px-2 py-0.5 text-[11px]"
               >
-                <kbd className="font-mono font-semibold text-sky-300">{sc.keyLabel}</kbd>
+                <kbd className="font-sans font-semibold text-slate-200">{sc.keyLabel}</kbd>
                 <span className="text-slate-400">{sc.action}</span>
               </span>
             ))}
@@ -485,7 +423,7 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
                 key={s.id}
                 type="button"
                 onClick={() => setStepIdx(idx)}
-                className={`h-2 rounded-full transition-all ${
+                className={`h-2 rounded-full transition-[width,background-color] ${
                   idx === stepIdx
                     ? 'w-5 bg-sky-400'
                     : idx < stepIdx
@@ -513,9 +451,8 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
               <button
                 type="button"
                 onClick={() => setStepIdx((i) => Math.max(0, i - 1))}
-                className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-white/[0.05] px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-white/[0.1] transition whitespace-nowrap"
+                className="rounded-lg border border-white/[0.1] bg-white/[0.05] px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-white/[0.1] transition whitespace-nowrap"
               >
-                <ArrowLeft className="h-3 w-3 shrink-0" />
                 이전
               </button>
             )}
@@ -529,19 +466,9 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
                   setStepIdx((i) => i + 1);
                 }
               }}
-              className="inline-flex items-center gap-1 rounded-lg bg-sky-500 px-3 py-1 text-[11px] font-semibold text-slate-950 hover:bg-sky-400 transition whitespace-nowrap"
+              className="rounded-lg bg-sky-500 px-3 py-1 text-[11px] font-semibold text-slate-950 hover:bg-sky-400 transition whitespace-nowrap"
             >
-              {isLast ? (
-                <>
-                  <Check className="h-3 w-3 shrink-0" />
-                  시작하기
-                </>
-              ) : (
-                <>
-                  다음
-                  <ArrowRight className="h-3 w-3 shrink-0" />
-                </>
-              )}
+              {isLast ? '시작하기' : '다음'}
             </button>
           </div>
         </div>

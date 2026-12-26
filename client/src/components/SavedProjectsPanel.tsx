@@ -38,10 +38,7 @@ export function SavedProjectsPanel({ currentProjectId, onOpenProject }: SavedPro
 
   return (
     <div className="flex-1 space-y-3 overflow-y-auto p-5 text-xs">
-      <p className="text-slate-400">
-        편집한 곡은 이 브라우저에 자동으로 저장됩니다. 다른 사람과 나누려면 [현재 곡 공유]를 눌러
-        주세요.
-      </p>
+      <p className="text-slate-400">이 브라우저에만 자동으로 저장됩니다.</p>
       {error && (
         <p
           role="alert"
@@ -53,7 +50,9 @@ export function SavedProjectsPanel({ currentProjectId, onOpenProject }: SavedPro
       {items === null ? (
         <Loader2 className="mx-auto h-5 w-5 animate-spin text-sky-400" />
       ) : items.length === 0 ? (
-        <p className="py-12 text-center text-slate-400">아직 저장된 작업이 없습니다.</p>
+        <p className="py-12 text-center text-slate-400">
+          저장된 작업이 없습니다. 곡을 불러와 편집하면 여기에 저장됩니다.
+        </p>
       ) : (
         <ul className="space-y-2">
           {items.map((item) => (
@@ -69,19 +68,27 @@ export function SavedProjectsPanel({ currentProjectId, onOpenProject }: SavedPro
                 />
               )}
               <div className="min-w-0 flex-1">
-                <div className="truncate font-semibold text-slate-100">
-                  {item.title || '제목 없음'}
-                  {item.artist && (
-                    <span className="font-normal text-slate-400"> · {item.artist}</span>
-                  )}
+                <div className="flex items-baseline gap-2">
+                  <span className="truncate text-[13px] font-semibold text-slate-100">
+                    {item.title || '제목 없음'}
+                  </span>
+                  <span className="truncate text-slate-400">{item.artist}</span>
                 </div>
-                <div className="text-[11px] text-slate-400 tabular-nums">
-                  {new Date(item.updatedAt).toLocaleString('ko-KR')} · {item.lineCount}소절 ·{' '}
-                  {formatTime(item.duration)}
+                <div className="mt-0.5 flex gap-3 text-slate-400 tabular-nums">
+                  <span>
+                    {new Date(item.updatedAt).toLocaleString('ko-KR', {
+                      month: 'long',
+                      day: 'numeric',
+                      hour: 'numeric',
+                      minute: '2-digit',
+                    })}
+                  </span>
+                  <span>{item.lineCount}소절</span>
+                  <span>{formatTime(item.duration)}</span>
                 </div>
               </div>
               {item.id === currentProjectId ? (
-                <span className="shrink-0 text-[11px] text-emerald-300">작업 중</span>
+                <span className="shrink-0 text-emerald-300">작업 중</span>
               ) : (
                 <>
                   <button

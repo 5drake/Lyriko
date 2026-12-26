@@ -1,7 +1,6 @@
-import { useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import {
   AlertCircle,
-  Headphones,
   Loader2,
   Maximize2,
   Minus,
@@ -12,7 +11,6 @@ import {
   RotateCw,
   Volume2,
   VolumeX,
-  Wand2,
   X,
 } from 'lucide-react';
 import {
@@ -23,6 +21,7 @@ import {
 import { formatTime } from '@shared/timing';
 import type { RenderResources } from '../engine/karaokeRenderer';
 import { StageCanvas } from './StageCanvas';
+import type { StylePreview } from './StylePanel';
 
 export interface YoutubeTrackControls {
   slot: 'original' | 'mr' | 'karaoke';
@@ -37,6 +36,7 @@ export interface YoutubeTrackControls {
 const SLOT_LABEL = { original: '원곡', mr: 'MR', karaoke: '노래방' } as const;
 
 interface StagePreviewProps {
+  stylePreview: StylePreview | null;
   project: KaraokeProject;
   currentTime: number;
   isPlaying: boolean;
@@ -72,6 +72,7 @@ interface StagePreviewProps {
 }
 
 export function StagePreview({
+  stylePreview,
   project,
   currentTime,
   isPlaying,
@@ -103,6 +104,13 @@ export function StagePreview({
   onOpenSongSearch,
 }: StagePreviewProps) {
   const stageBoxRef = useRef<HTMLDivElement | null>(null);
+  const stageProject = useMemo(
+    () =>
+      stylePreview
+        ? { ...project, settings: { ...project.settings, ...stylePreview.settings } }
+        : project,
+    [project, stylePreview]
+  );
 
   const toggleFullscreen = () => {
     const el = stageBoxRef.current;
@@ -116,6 +124,13 @@ export function StagePreview({
 
   const duration = Math.max(1, project.duration || 60);
   const clampedTime = Math.max(0, Math.min(duration, currentTime));
+  const audioMode = normalizeAudioPlayMode(project.audioMode);
+  const missingTrackLabel =
+    audioMode === 'mr' && !project.mrAudioFileId && !project.mrYoutubeId
+      ? SLOT_LABEL.mr
+      : audioMode === 'karaoke' && !project.karaokeAudioFileId && !project.karaokeYoutubeId
+      ? SLOT_LABEL.karaoke
+      : null;
   const progressPct = Math.max(0, Math.min(100, (clampedTime / duration) * 100));
 
   const stepRate = (delta: number) => {
@@ -146,7 +161,7 @@ export function StagePreview({
         />
       </div>
       <span
-        className="pointer-events-none absolute h-3 w-3 -ml-1.5 rounded-full bg-white shadow-[0_0_8px_rgba(56,189,248,0.8)] border border-sky-400/80 transition-transform group-hover:scale-125"
+        className="pointer-events-none absolute h-3 w-3 -ml-1.5 rounded-full bg-white border border-sky-400"
         style={{ left: `${progressPct}%` }}
       />
       <input
@@ -156,7 +171,7 @@ export function StagePreview({
         step={0.05}
         value={clampedTime}
         onChange={(e) => onSeek(Number(e.target.value))}
-        aria-label="영상 전체 진행도"
+        aria-label="재생 위치"
         className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
       />
     </div>
@@ -168,7 +183,7 @@ export function StagePreview({
         type="button"
         onClick={() => onSeek(Math.max(0, currentTime - 5))}
         className="rounded-lg p-1.5 text-slate-400 hover:bg-white/[0.06] hover:text-white transition"
-        title="5초 뒤로 (← / Shift+← 1초)"
+        title="5초 뒤로 (←), 1초 뒤로 (Shift+←), 1프레임 뒤로 (,)"
       >
         <RotateCcw className="h-4 w-4" />
       </button>
@@ -186,12 +201,12 @@ export function StagePreview({
         type="button"
         onClick={() => onSeek(Math.min(duration, currentTime + 5))}
         className="rounded-lg p-1.5 text-slate-400 hover:bg-white/[0.06] hover:text-white transition"
-        title="5초 앞으로 (→ / Shift+→ 1초)"
+        title="5초 앞으로 (→), 1초 앞으로 (Shift+→), 1프레임 앞으로 (.)"
       >
         <RotateCw className="h-4 w-4" />
       </button>
 
-      <span className="ml-1.5 font-mono tabular-nums text-xs text-slate-200">
+      <span className="ml-1.5 whitespace-nowrap tabular-nums text-xs text-slate-200">
         <span className="font-semibold text-white">{formatTime(currentTime, true)}</span>
         <span className="text-slate-500"> / {formatTime(duration, false)}</span>
       </span>
@@ -204,21 +219,17 @@ export function StagePreview({
         ref={stageBoxRef}
         data-keep-dark="true"
         onClick={onTogglePlay}
-        className="group relative w-full overflow-hidden rounded-xl border border-white/[0.08] bg-black aspect-video flex items-center justify-center cursor-pointer select-none"
-        title="클릭: 재생 / 일시정지 (Space)"
+        className="relative w-full overflow-hidden rounded-xl border border-white/[0.08] bg-black aspect-video flex items-center justify-center cursor-pointer select-none"
+        title="재생 / 일시정지 (Space)"
       >
-        <StageCanvas project={project} time={currentTime} resources={resources} />
-        <div className="pointer-events-none absolute bottom-2.5 left-1/2 -translate-x-1/2 rounded-full border border-white/10 bg-black/75 px-3 py-1 text-[10.5px] text-slate-200 opacity-0 group-hover:opacity-100 transition-opacity backdrop-blur-sm whitespace-nowrap">
-          클릭 · Space 재생/정지 &nbsp;|&nbsp; ← / → 5초 &nbsp;|&nbsp; , / . 1프레임
-        </div>
+        <StageCanvas project={stageProject} time={currentTime} resources={resources} />
+        {stylePreview && <span className="stage-preview-name">{stylePreview.name} 미리보기</span>}
       </div>
 
-      {/* Unified Media Dock: Transport + Interactive Progress + Mode / Key / Speed */}
       <div className="rounded-xl border border-white/[0.07] bg-[#0c111d] overflow-hidden divide-y divide-white/[0.06]">
-        {/* Row 1: Transport & Full-Length Scrubber */}
         <div className="flex items-center justify-between gap-3 px-3 py-2">
           {renderTransportButtons()}
-          {renderProgressScrubber('relative flex-1 min-w-[110px] h-5 flex items-center group')}
+          {renderProgressScrubber('relative flex-1 min-w-[80px] h-5 flex items-center')}
           <div className="flex items-center gap-2 shrink-0">
             <div className="flex items-center gap-1.5">
               <button
@@ -236,6 +247,7 @@ export function StagePreview({
                 step={0.05}
                 value={volume}
                 onChange={(e) => onChangeVolume(Number(e.target.value))}
+                aria-label="소리 크기"
                 className="w-16"
               />
             </div>
@@ -244,17 +256,16 @@ export function StagePreview({
               type="button"
               onClick={toggleFullscreen}
               className="rounded-lg p-1.5 text-slate-400 hover:bg-white/[0.06] hover:text-white transition"
-              title="전체 화면 미리보기"
+              title="전체 화면"
             >
               <Maximize2 className="h-4 w-4" />
             </button>
           </div>
         </div>
 
-        {/* Row 2: Audio Mode · Key Transpose · Playback Speed */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-medium text-slate-400 mr-0.5">음원 모드</span>
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] font-medium text-slate-400 mr-0.5">음원</span>
             <div className="inline-flex rounded-lg bg-black/35 p-0.5 border border-white/[0.06]">
               {(
                 [
@@ -267,100 +278,31 @@ export function StagePreview({
                   ],
                 ] as Array<['original' | 'mr' | 'karaoke', string, boolean]>
               ).map(([modeVal, label, hasTrack]) => {
-                const active = normalizeAudioPlayMode(project.audioMode) === modeVal;
+                const active = audioMode === modeVal;
                 return (
                   <button
                     key={modeVal}
                     type="button"
                     onClick={() => onChangeAudioMode(modeVal)}
-                    className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold transition ${
+                    title={hasTrack ? undefined : `${label} 음원 없음`}
+                    className={`rounded-md border px-2 py-1 text-[11px] font-semibold transition ${
                       active
-                        ? 'border-sky-400/35 bg-sky-500/20 text-sky-200 shadow-sm'
-                        : 'border-transparent text-slate-400 hover:text-slate-200'
+                        ? 'border-sky-400/35 bg-sky-500/20 text-sky-200'
+                        : hasTrack
+                        ? 'border-transparent text-slate-300 hover:text-white'
+                        : 'border-transparent text-slate-500 hover:text-slate-200'
                     }`}
                   >
-                    <span>{label}</span>
-                    <span
-                      className={`h-1.5 w-1.5 rounded-full ${
-                        hasTrack ? 'bg-emerald-400' : 'bg-white/15'
-                      }`}
-                    />
+                    {label}
                   </button>
                 );
               })}
             </div>
-
-            {usingYoutubeFallback && (
-              <span
-                className="text-[10px] px-1.5 py-0.5 rounded-md bg-rose-500/10 text-rose-300 border border-rose-400/25 whitespace-nowrap"
-                title="로컬 워커 없이 YouTube 스트리밍으로 재생 중 (키 ±6 · 파형 · MP4 저장은 로컬 워커 연결 시 지원)"
-              >
-                YouTube 재생
-              </span>
-            )}
-
-            {trackAttachStatus && (
-              <span
-                role="status"
-                className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-sky-400/25 bg-sky-500/15 px-2 py-0.5 text-[11px] font-medium text-sky-300"
-              >
-                <Loader2 className="h-3 w-3 animate-spin" />
-                {trackAttachStatus}
-              </span>
-            )}
-
-            {onAttachTracks && !trackAttachStatus && (
-              <button
-                type="button"
-                onClick={onAttachTracks}
-                title="음원을 내려받아 키 조절, 파형, AI 싱크를 쓸 수 있게 합니다"
-                className="whitespace-nowrap rounded-md border border-sky-400/35 bg-sky-500/15 px-2 py-0.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 transition"
-              >
-                음원 연결
-              </button>
-            )}
-
-            {normalizeAudioPlayMode(project.audioMode) === 'mr' &&
-              !project.mrAudioFileId &&
-              !project.mrYoutubeId && (
-                <button
-                  type="button"
-                  onClick={() => onOpenSongSearch?.()}
-                  className="text-[10px] px-1.5 py-0.5 rounded-md bg-amber-500/10 text-amber-300/90 border border-amber-400/20 hover:bg-amber-500/20 transition whitespace-nowrap"
-                  title="상단 [곡 검색 · 라이브러리]에서 MR 음원을 검색해 연결하세요"
-                >
-                  미연결 · 찾기
-                </button>
-              )}
-
-            {normalizeAudioPlayMode(project.audioMode) === 'karaoke' &&
-              !project.karaokeAudioFileId &&
-              !project.karaokeYoutubeId && (
-                <button
-                  type="button"
-                  onClick={() => onOpenSongSearch?.()}
-                  className="text-[10px] px-1.5 py-0.5 rounded-md bg-amber-500/10 text-amber-300/90 border border-amber-400/20 hover:bg-amber-500/20 transition whitespace-nowrap"
-                  title="상단 [곡 검색 · 라이브러리]에서 노래방 음원을 검색해 연결하세요"
-                >
-                  미연결 · 찾기
-                </button>
-              )}
-
-            {(audioProcessing || aiAligning) && (
-              <span className="inline-flex items-center gap-1 rounded-md bg-sky-500/15 px-2 py-0.5 text-[11px] font-medium text-sky-300 border border-sky-400/25">
-                <Loader2 className="h-3 w-3 animate-spin" />
-                {aiAligning
-                  ? aiAlignStatus || 'AI 가사 싱크 정렬 중...'
-                  : '키/싱크 변환 중...'}
-              </span>
-            )}
           </div>
 
-          {/* Connected Key Transpose & Playback Speed Steppers */}
           <div className="flex items-center gap-2 shrink-0">
             {(() => {
-              const isOriginalMode =
-                normalizeAudioPlayMode(project.audioMode) === 'original';
+              const isOriginalMode = audioMode === 'original';
               const isKeyDisabled = isOriginalMode || Boolean(usingYoutubeFallback);
               const keyShift = project.keyShift ?? 0;
               const displayedKey = isOriginalMode
@@ -369,8 +311,8 @@ export function StagePreview({
                 ? '원키'
                 : `${keyShift > 0 ? '+' : ''}${keyShift}`;
               const disabledHint = usingYoutubeFallback
-                ? '키 조절(±6)은 로컬 워커 연결 시 MR·노래방 모드에서 사용할 수 있습니다'
-                : '키 조절은 MR 또는 노래방 모드에서만 사용할 수 있습니다';
+                ? '키를 바꾸려면 로컬 워커가 필요합니다'
+                : '키는 MR이나 노래방에서 바꿀 수 있습니다';
               return (
                 <div
                   className={`flex items-center gap-1 ${
@@ -388,7 +330,7 @@ export function StagePreview({
                       title={
                         isKeyDisabled
                           ? disabledHint
-                          : '반음 내리기 (-1 키)'
+                          : '키 반음 내리기'
                       }
                     >
                       <Minus className="h-3 w-3" />
@@ -398,7 +340,7 @@ export function StagePreview({
                       type="button"
                       disabled={isKeyDisabled}
                       onClick={() => onChangeKeyShift(0)}
-                      className={`min-w-[38px] h-6 px-1.5 font-mono tabular-nums text-[11px] font-semibold transition disabled:cursor-not-allowed ${
+                      className={`min-w-[38px] h-6 px-1.5 tabular-nums text-[11px] font-semibold transition disabled:cursor-not-allowed ${
                         !isKeyDisabled && keyShift !== 0
                           ? 'bg-sky-500/15 text-sky-200'
                           : 'text-slate-300 hover:text-white'
@@ -406,7 +348,7 @@ export function StagePreview({
                       title={
                         isKeyDisabled
                           ? disabledHint
-                          : '클릭하면 원키(0)로 되돌립니다'
+                          : '원키로 되돌리기'
                       }
                     >
                       {displayedKey}
@@ -420,7 +362,7 @@ export function StagePreview({
                       title={
                         isKeyDisabled
                           ? disabledHint
-                          : '반음 올리기 (+1 키)'
+                          : '키 반음 올리기'
                       }
                     >
                       <Plus className="h-3 w-3" />
@@ -433,14 +375,14 @@ export function StagePreview({
             <span className="h-4 w-px bg-white/[0.08]" />
 
             <div className="flex items-center gap-1">
-              <span className="text-[11px] font-medium text-slate-400">배속</span>
+              <span className="text-[11px] font-medium text-slate-400">빠르기</span>
               <div className="inline-flex items-center bg-black/35 border border-white/[0.07] rounded-lg overflow-hidden divide-x divide-white/[0.06]">
                 <button
                   type="button"
                   disabled={playbackRate <= 0.5}
                   onClick={() => stepRate(-0.1)}
                   className="flex h-6 w-6 items-center justify-center text-slate-300 hover:bg-white/[0.08] hover:text-white disabled:opacity-35 transition"
-                  title="재생 속도 늦추기 (-0.1x)"
+                  title="느리게"
                 >
                   <Minus className="h-3 w-3" />
                 </button>
@@ -448,14 +390,14 @@ export function StagePreview({
                 <button
                   type="button"
                   onClick={() => onChangeRate(1)}
-                  className={`min-w-[38px] h-6 px-1.5 font-mono tabular-nums text-[11px] font-semibold transition ${
+                  className={`min-w-[38px] h-6 px-1.5 tabular-nums text-[11px] font-semibold transition ${
                     Math.abs(playbackRate - 1) > 0.01
                       ? 'bg-sky-500/15 text-sky-200'
                       : 'text-slate-300 hover:text-white'
                   }`}
-                  title="클릭하면 기본 속도(1.0x)로 되돌립니다"
+                  title="원래 빠르기로 되돌리기"
                 >
-                  {playbackRate.toFixed(1)}x
+                  {playbackRate.toFixed(1)}배
                 </button>
 
                 <button
@@ -463,7 +405,7 @@ export function StagePreview({
                   disabled={playbackRate >= 1.5}
                   onClick={() => stepRate(0.1)}
                   className="flex h-6 w-6 items-center justify-center text-slate-300 hover:bg-white/[0.08] hover:text-white disabled:opacity-35 transition"
-                  title="재생 속도 높이기 (+0.1x)"
+                  title="빠르게"
                 >
                   <Plus className="h-3 w-3" />
                 </button>
@@ -472,24 +414,77 @@ export function StagePreview({
           </div>
         </div>
 
+        {(usingYoutubeFallback ||
+          trackAttachStatus ||
+          missingTrackLabel ||
+          audioProcessing ||
+          aiAligning) && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-3 py-2 text-xs text-slate-300">
+            {(audioProcessing || aiAligning) && (
+              <span role="status" className="inline-flex items-center gap-1.5">
+                <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                {aiAligning
+                  ? aiAlignStatus || 'AI 싱크 맞추는 중'
+                  : '키와 싱크를 바꾸는 중입니다.'}
+              </span>
+            )}
+
+            {trackAttachStatus && (
+              <span role="status" className="inline-flex items-center gap-1.5">
+                <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                {trackAttachStatus}
+              </span>
+            )}
+
+            {missingTrackLabel && (
+              <span className="inline-flex items-center gap-2">
+                <span className="text-amber-300">{missingTrackLabel} 음원이 없습니다.</span>
+                <button
+                  type="button"
+                  onClick={() => onOpenSongSearch?.()}
+                  className="whitespace-nowrap rounded-md border border-white/[0.1] bg-white/[0.06] px-2 py-0.5 text-[11px] font-semibold text-slate-100 hover:bg-white/[0.12] transition"
+                >
+                  {missingTrackLabel} 찾기
+                </button>
+              </span>
+            )}
+
+            {usingYoutubeFallback && !trackAttachStatus && (
+              <span className="inline-flex items-center gap-2">
+                {onAttachTracks
+                  ? '음원을 연결하면 키 조절, 파형, AI 싱크를 쓸 수 있습니다.'
+                  : '키 조절, 파형, AI 싱크에는 로컬 워커가 필요합니다.'}
+                {onAttachTracks && (
+                  <button
+                    type="button"
+                    onClick={onAttachTracks}
+                    className="whitespace-nowrap rounded-md border border-white/[0.1] bg-white/[0.06] px-2 py-0.5 text-[11px] font-semibold text-slate-100 hover:bg-white/[0.12] transition"
+                  >
+                    음원 연결
+                  </button>
+                )}
+              </span>
+            )}
+          </div>
+        )}
+
         {youtubeTrack &&
           (youtubeTrack.status !== 'ok' ||
             youtubeTrack.slot !== 'original') && (
             <div
               role="status"
-              className="flex flex-wrap items-center gap-2 bg-white/[0.015] px-3 py-1.5 text-[11px]"
+              className="flex flex-wrap items-center gap-2 bg-white/[0.015] px-3 py-1.5 text-xs"
             >
               {youtubeTrack.status === 'searching' && (
-                <span className="inline-flex items-center gap-1.5 text-sky-300">
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                  외부 재생이 막힌 영상입니다. 같은 곡의 다른 영상을 찾는 중...
+                <span className="inline-flex items-center gap-1.5 text-slate-300">
+                  <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                  이 영상은 재생할 수 없어 다른 영상을 찾는 중입니다.
                 </span>
               )}
 
               {youtubeTrack.status === 'failed' && (
                 <span className="text-amber-300">
-                  외부 재생이 막힌 {SLOT_LABEL[youtubeTrack.slot]} 영상이고, 대신 틀 영상도 찾지
-                  못했습니다. 다른 음원 모드로 바꿔 보세요.
+                  이 {SLOT_LABEL[youtubeTrack.slot]} 영상은 재생할 수 없습니다. 다른 음원을 골라 보세요.
                 </span>
               )}
 
@@ -498,7 +493,7 @@ export function StagePreview({
                   className="min-w-0 max-w-[340px] truncate text-slate-300"
                   title={youtubeTrack.alternateTitle}
                 >
-                  <span className="text-emerald-300">대체 영상</span>{' '}
+                  <span className="font-medium text-slate-400">대체 영상</span>{' '}
                   {youtubeTrack.alternateTitle}
                 </span>
               )}
@@ -507,7 +502,7 @@ export function StagePreview({
                 <button
                   type="button"
                   onClick={youtubeTrack.onTryAnother}
-                  className="rounded-md border border-white/[0.1] bg-white/[0.06] px-2 py-0.5 font-semibold text-slate-100 hover:bg-white/[0.12] transition"
+                  className="rounded-md border border-white/[0.1] bg-white/[0.06] px-2 py-0.5 text-[11px] font-semibold text-slate-100 hover:bg-white/[0.12] transition"
                 >
                   다른 영상
                 </button>
@@ -525,8 +520,8 @@ export function StagePreview({
               )}
 
               {(youtubeTrack.status === 'ok' || youtubeTrack.status === 'replaced') && (
-                  <span className="inline-flex items-center gap-1">
-                    <span className="mr-0.5 font-medium text-emerald-300">
+                  <span className="inline-flex items-center gap-1 text-[11px]">
+                    <span className="mr-0.5 font-medium text-slate-400">
                       {SLOT_LABEL[youtubeTrack.slot]} 싱크
                     </span>
                     {[-0.5, -0.05].map((d) => (
@@ -534,28 +529,28 @@ export function StagePreview({
                         key={d}
                         type="button"
                         onClick={() => youtubeTrack.onChangeOffset(youtubeTrack.offsetSec + d)}
-                        className="rounded-md border border-white/[0.08] bg-black/35 px-1.5 py-0.5 font-mono tabular-nums text-slate-300 hover:bg-white/[0.08] hover:text-white transition"
+                        className="rounded-md border border-white/[0.08] bg-black/35 px-1.5 py-0.5 tabular-nums text-slate-300 hover:bg-white/[0.08] hover:text-white transition"
                       >
-                        {d}s
+                        {d}초
                       </button>
                     ))}
                     <button
                       type="button"
                       onClick={() => youtubeTrack.onChangeOffset(0)}
-                      title="클릭하면 0.00초로 초기화합니다"
-                      className="min-w-[58px] rounded-md border border-white/[0.08] bg-black/35 px-2 py-0.5 font-mono font-semibold tabular-nums text-slate-200"
+                      title="싱크를 0초로 되돌리기"
+                      className="min-w-[58px] rounded-md border border-white/[0.08] bg-black/35 px-2 py-0.5 font-semibold tabular-nums text-slate-200"
                     >
                       {youtubeTrack.offsetSec >= 0 ? '+' : ''}
-                      {youtubeTrack.offsetSec.toFixed(2)}s
+                      {youtubeTrack.offsetSec.toFixed(2)}초
                     </button>
                     {[0.05, 0.5].map((d) => (
                       <button
                         key={d}
                         type="button"
                         onClick={() => youtubeTrack.onChangeOffset(youtubeTrack.offsetSec + d)}
-                        className="rounded-md border border-white/[0.08] bg-black/35 px-1.5 py-0.5 font-mono tabular-nums text-slate-300 hover:bg-white/[0.08] hover:text-white transition"
+                        className="rounded-md border border-white/[0.08] bg-black/35 px-1.5 py-0.5 tabular-nums text-slate-300 hover:bg-white/[0.08] hover:text-white transition"
                       >
-                        +{d}s
+                        +{d}초
                       </button>
                     ))}
                   </span>
@@ -563,14 +558,12 @@ export function StagePreview({
             </div>
           )}
 
-        {/* Row 3: Active Track Sync Adjustment Strip */}
         {(() => {
-          const normMode = normalizeAudioPlayMode(project.audioMode);
           const usingKaraokeSlot =
-            normMode === 'karaoke' && Boolean(project.karaokeAudioFileId);
+            audioMode === 'karaoke' && Boolean(project.karaokeAudioFileId);
           const usingMrSlot =
-            (normMode === 'mr' && Boolean(project.mrAudioFileId)) ||
-            (normMode === 'karaoke' &&
+            (audioMode === 'mr' && Boolean(project.mrAudioFileId)) ||
+            (audioMode === 'karaoke' &&
               !project.karaokeAudioFileId &&
               Boolean(project.mrAudioFileId));
           if (!usingKaraokeSlot && !usingMrSlot) return null;
@@ -586,35 +579,35 @@ export function StagePreview({
           return (
             <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-white/[0.015] text-xs">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-medium text-emerald-300">
+                <span className="text-[11px] font-medium text-slate-400">
                   {usingKaraokeSlot ? '노래방 싱크' : 'MR 싱크'}
                 </span>
                 <button
                   type="button"
                   onClick={() => setOffset(Number((activeOffset - 0.05).toFixed(3)))}
-                  className="rounded-md border border-white/[0.08] bg-black/35 px-1.5 py-0.5 font-mono tabular-nums text-[11px] text-slate-300 hover:bg-white/[0.08] hover:text-white transition"
+                  className="rounded-md border border-white/[0.08] bg-black/35 px-1.5 py-0.5 tabular-nums text-[11px] text-slate-300 hover:bg-white/[0.08] hover:text-white transition"
                 >
-                  -0.05s
+                  -0.05초
                 </button>
                 <button
                   type="button"
                   onClick={() => setOffset(0)}
-                  title="클릭하면 0.00초로 초기화합니다"
-                  className={`min-w-[58px] rounded-md border px-2 py-0.5 font-mono tabular-nums text-[11px] font-semibold transition ${
+                  title="싱크를 0초로 되돌리기"
+                  className={`min-w-[58px] rounded-md border px-2 py-0.5 tabular-nums text-[11px] font-semibold transition ${
                     Math.abs(activeOffset) >= 0.001
-                      ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                      ? 'border-sky-400/40 bg-sky-500/15 text-sky-200'
                       : 'border-white/[0.08] bg-black/35 text-slate-300'
                   }`}
                 >
                   {activeOffset >= 0 ? '+' : ''}
-                  {activeOffset.toFixed(2)}s
+                  {activeOffset.toFixed(2)}초
                 </button>
                 <button
                   type="button"
                   onClick={() => setOffset(Number((activeOffset + 0.05).toFixed(3)))}
-                  className="rounded-md border border-white/[0.08] bg-black/35 px-1.5 py-0.5 font-mono tabular-nums text-[11px] text-slate-300 hover:bg-white/[0.08] hover:text-white transition"
+                  className="rounded-md border border-white/[0.08] bg-black/35 px-1.5 py-0.5 tabular-nums text-[11px] text-slate-300 hover:bg-white/[0.08] hover:text-white transition"
                 >
-                  +0.05s
+                  +0.05초
                 </button>
 
                 {project.audioFileId && (
@@ -623,32 +616,29 @@ export function StagePreview({
                       type="button"
                       disabled={mrSyncing}
                       onClick={() => void onAutoSyncMr(activeSlot)}
+                      title="로컬 워커가 원곡에 맞춰 싱크를 잡습니다"
                       className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] bg-white/[0.08] px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-white/[0.14] disabled:opacity-45 transition"
                     >
-                      {mrSyncing ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                      ) : (
-                        <Wand2 className="h-3 w-3 text-sky-400" />
-                      )}
+                      {mrSyncing && <Loader2 className="h-3 w-3 animate-spin" />}
                       자동 맞춤
                     </button>
                     <button
                       type="button"
                       onClick={onToggleMrSyncMonitor}
-                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold transition ${
+                      aria-pressed={mrSyncMonitorOriginal}
+                      className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold transition ${
                         mrSyncMonitorOriginal
-                          ? 'border-amber-400/45 bg-amber-500/15 text-amber-200'
+                          ? 'border-sky-400/40 bg-sky-500/15 text-sky-200'
                           : 'border-white/[0.08] bg-white/[0.04] text-slate-300 hover:bg-white/[0.08]'
                       }`}
                     >
-                      <Headphones className="h-3 w-3" />
                       겹쳐 듣기
                     </button>
                   </>
                 )}
               </div>
               {mrSyncStatus && (
-                <span className="text-[11px] text-emerald-300/90 truncate max-w-xs">
+                <span className="text-xs text-slate-300 truncate max-w-full" title={mrSyncStatus}>
                   {mrSyncStatus}
                 </span>
               )}
@@ -666,6 +656,7 @@ export function StagePreview({
           <button
             type="button"
             onClick={onClearAudioError}
+            aria-label="오류 닫기"
             className="rounded p-0.5 text-rose-300 hover:bg-rose-500/20"
           >
             <X className="h-3.5 w-3.5" />

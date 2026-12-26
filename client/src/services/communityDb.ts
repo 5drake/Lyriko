@@ -9,6 +9,7 @@ import type {
   LyricLine,
 } from '@shared/types';
 import { workerUrl } from '../workerClient';
+import { scoreSong } from './songMatch';
 
 export const COMMUNITY_PIPELINE_VERSION = 'v1';
 
@@ -318,7 +319,7 @@ export async function changeAdminPassword(
   }
   const creds = getSupabaseCredentials();
   if (!creds) {
-    return { ok: false, error: 'Supabase 공용 DB가 연결되어 있을 때만 변경할 수 있습니다.' };
+    return { ok: false, error: '공유 라이브러리에 연결되어 있을 때만 바꿀 수 있습니다.' };
   }
   const adminKey = getSavedAdminKey();
   if (!adminKey) {
@@ -548,6 +549,19 @@ function rowToRecord(row: SupabaseRow): CommunitySongAnalysis {
   });
 }
 
+function matchesQuery(
+  song: Pick<LibrarySongSummary, 'title' | 'artist' | 'youtubeVideoId' | 'authorName'>,
+  query = ''
+): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const { title = '', artist = '', youtubeVideoId, authorName = '' } = song;
+  return (
+    scoreSong({ title, artist }, q) > 0 ||
+    `${title} ${artist} ${youtubeVideoId} ${authorName}`.toLowerCase().includes(q)
+  );
+}
+
 function filterAndSortRecords(
   records: CommunitySongAnalysis[],
   opts?: {
@@ -564,7 +578,6 @@ function filterAndSortRecords(
   reportedCount: number;
 } {
   const normalized = records.map(normalizeRecord);
-  const q = (opts?.query || '').trim().toLowerCase();
   const sort = opts?.sort || 'recommended';
   const filter = opts?.filter || 'all';
   const includeHidden = Boolean(opts?.includeHidden);
@@ -586,9 +599,7 @@ function filterAndSortRecords(
     if (filter === 'karaoke' && !sum.karaokeYoutubeId) return false;
     if (filter === 'translated' && !sum.hasTranslation) return false;
     if (filter === 'reported' && sum.reportCount === 0 && !sum.hidden) return false;
-    if (!q) return true;
-    const hay = `${rec.title || ''} ${rec.artist || ''} ${rec.youtubeVideoId || ''} ${rec.authorName || ''}`.toLowerCase();
-    return hay.includes(q);
+    return matchesQuery(rec, opts?.query);
   });
 
   filtered.sort((a, b) => {
@@ -735,7 +746,6 @@ export async function listLibrarySongs(opts?: {
 
   try {
     const params = new URLSearchParams();
-    if (opts?.query?.trim()) params.set('q', opts.query.trim());
     if (opts?.sort) params.set('sort', opts.sort);
     if (opts?.filter) params.set('filter', opts.filter);
     if (opts?.includeHidden) params.set('includeHidden', '1');
@@ -752,9 +762,10 @@ export async function listLibrarySongs(opts?: {
         reportedCount?: number;
       };
       if (Array.isArray(data.items)) {
+        const items = data.items.filter((item) => matchesQuery(item, opts?.query));
         return {
-          items: data.items,
-          total: Number(data.total ?? data.items.length),
+          items,
+          total: items.length,
           hiddenCount: Number(data.hiddenCount ?? 0),
           reportedCount: Number(data.reportedCount ?? 0),
           provider: 'local-server',
@@ -769,6 +780,31 @@ export async function listLibrarySongs(opts?: {
   return { ...localResult, provider: 'local-cache' };
 }
 
+async function fetchSupabaseSong(
+  creds: SupabaseCredentials,
+  vid: string
+): Promise<CommunitySongAnalysis | null> {
+  const res = await fetch(
+    `${creds.url}/rest/v1/song_analyses?youtube_video_id=eq.${encodeURIComponent(vid)}&limit=1`,
+    { headers: supabaseHeaders(creds), signal: AbortSignal.timeout(4500) }
+  );
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const rows = (await res.json()) as SupabaseRow[];
+  const row = Array.isArray(rows) ? rows[0] : undefined;
+  return row && Array.isArray(row.lines_json) && row.lines_json.length > 0
+    ? rowToRecord(row)
+    : null;
+}
+
+// Null means the song is not shared yet. Throws when that cannot be told, instead of answering
+// from the browser cache.
+export async function getPublishedSong(
+  youtubeVideoId: string
+): Promise<CommunitySongAnalysis | null> {
+  const creds = getSupabaseCredentials();
+  return creds ? fetchSupabaseSong(creds, youtubeVideoId) : getLibrarySongDetail(youtubeVideoId);
+}
+
 export async function lookupSongAnalysis(youtubeVideoId: string): Promise<{
   record: CommunitySongAnalysis;
   source: 'supabase' | 'local-server' | 'local-cache';
@@ -779,27 +815,12 @@ export async function lookupSongAnalysis(youtubeVideoId: string): Promise<{
   const creds = getSupabaseCredentials();
   if (creds) {
     try {
-      const endpoint =
-        `${creds.url}/rest/v1/song_analyses` +
-        `?youtube_video_id=eq.${encodeURIComponent(vid)}&limit=1`;
-      const res = await fetch(endpoint, {
-        headers: supabaseHeaders(creds),
-        signal: AbortSignal.timeout(4500),
-      });
-      if (res.ok) {
-        const rows = (await res.json()) as SupabaseRow[];
-        if (
-          Array.isArray(rows) &&
-          rows[0] &&
-          Array.isArray(rows[0].lines_json) &&
-          rows[0].lines_json.length > 0
-        ) {
-          const rec = rowToRecord(rows[0]);
-          const local = readLocalCacheMap();
-          local[vid] = rec;
-          writeLocalCacheMap(local);
-          return { record: rec, source: 'supabase' };
-        }
+      const rec = await fetchSupabaseSong(creds, vid);
+      if (rec) {
+        const local = readLocalCacheMap();
+        local[vid] = rec;
+        writeLocalCacheMap(local);
+        return { record: rec, source: 'supabase' };
       }
     } catch {
       // fall through
@@ -928,7 +949,7 @@ export async function publishSongAnalysis(
       };
 
       if (existingRow?.locked) {
-        await fetch(`${creds.url}/rest/v1/song_revisions`, {
+        const suggestion = await fetch(`${creds.url}/rest/v1/song_revisions`, {
           method: 'POST',
           headers: supabaseHeaders(creds, {
             'Content-Type': 'application/json',
@@ -936,7 +957,14 @@ export async function publishSongAnalysis(
           }),
           body: JSON.stringify(revisionRow),
           signal: AbortSignal.timeout(4500),
-        }).catch(() => undefined);
+        });
+        if (!suggestion.ok) {
+          return {
+            savedTo: 'local-cache',
+            ok: false,
+            error: `수정 제안을 올리지 못했습니다 (오류 ${suggestion.status}).`,
+          };
+        }
 
         await fetch(
           `${creds.url}/rest/v1/song_analyses?youtube_video_id=eq.${encodeURIComponent(vid)}`,
@@ -994,11 +1022,11 @@ export async function publishSongAnalysis(
       });
 
       if (!res.ok) {
-        const txt = await res.text().catch(() => '');
+        console.error('[library] publish failed', res.status, await res.text().catch(() => ''));
         return {
           savedTo: 'local-cache',
           ok: false,
-          error: `Supabase HTTP ${res.status}: ${txt.slice(0, 120)}`,
+          error: `공유 라이브러리에 올리지 못했습니다 (오류 ${res.status}).`,
         };
       }
 
@@ -1015,10 +1043,11 @@ export async function publishSongAnalysis(
 
       return { savedTo: 'supabase', ok: true, version: nextVersion };
     } catch (err) {
+      console.error('[library] publish failed', err);
       return {
         savedTo: 'local-cache',
         ok: false,
-        error: err instanceof Error ? err.message : String(err),
+        error: '공유 라이브러리에 연결하지 못해 올리지 못했습니다. 잠시 뒤 다시 시도해 주세요.',
       };
     }
   }
@@ -1382,9 +1411,9 @@ export async function activateLibraryRevision(
         if (status >= 200 && status < 300 && data.ok) {
           return { ok: true, summary: data.summary };
         }
-        return { ok: false, error: data.error || `HTTP ${status}` };
+        return { ok: false, error: data.error || `요청을 처리하지 못했습니다 (오류 ${status}).` };
       } catch {
-        return { ok: false, error: 'Supabase 관리자 서버에 연결할 수 없습니다.' };
+        return { ok: false, error: '공유 라이브러리 관리 서버에 연결하지 못했습니다.' };
       }
     }
 
@@ -1466,7 +1495,7 @@ export async function activateLibraryRevision(
       }
       return { ok: false, error: '대표 버전 전환에 실패했습니다.' };
     } catch {
-      return { ok: false, error: 'Supabase에 연결할 수 없습니다.' };
+      return { ok: false, error: '공유 라이브러리에 연결하지 못했습니다.' };
     }
   }
 
@@ -1487,7 +1516,7 @@ export async function activateLibraryRevision(
       error?: string;
     };
     if (res.ok) return { ok: true, summary: data.summary };
-    return { ok: false, error: data.error || `HTTP ${res.status}` };
+    return { ok: false, error: data.error || `요청을 처리하지 못했습니다 (오류 ${res.status}).` };
   } catch {
     // fallback to local-cache
   }
@@ -1681,9 +1710,9 @@ export async function moderateLibrarySong(
       if (status === 401 || status === 403) {
         return { ok: false, error: data.error || '관리자 권한이 필요합니다.' };
       }
-      return { ok: false, error: data.error || `HTTP ${status}` };
+      return { ok: false, error: data.error || `요청을 처리하지 못했습니다 (오류 ${status}).` };
     } catch {
-      return { ok: false, error: 'Supabase 관리자 서버에 연결할 수 없습니다.' };
+      return { ok: false, error: '공유 라이브러리 관리 서버에 연결하지 못했습니다.' };
     }
   }
 
@@ -1711,7 +1740,7 @@ export async function moderateLibrarySong(
     if (res.status === 401 || res.status === 403) {
       return { ok: false, error: data.error || '관리자 권한이 필요합니다.' };
     }
-    return { ok: false, error: data.error || `HTTP ${res.status}` };
+    return { ok: false, error: data.error || `요청을 처리하지 못했습니다 (오류 ${res.status}).` };
   } catch {
     // fallback only if offline
   }

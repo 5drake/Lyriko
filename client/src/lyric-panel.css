@@ -1,0 +1,607 @@
+.lyr {
+  --row: 32px;
+  --pron: #fcd34d;
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+  color: var(--ink);
+  font-size: calc(14px * var(--fs));
+  line-height: 1.4;
+}
+html[data-theme='light'] .lyr {
+  --pron: #9a3412;
+}
+.lyr button,
+.lyr select {
+  cursor: pointer;
+}
+.lyr button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.lyr :is(button, select, input):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.lyr svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.lyr b {
+  font-weight: 700;
+}
+
+.lyr-head {
+  flex: none;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+.lyr-head h2 {
+  margin-right: auto;
+  font-size: calc(15.5px * var(--fs));
+  font-weight: 700;
+  white-space: nowrap;
+}
+.lyr-head h2 span {
+  margin-left: 7px;
+  font-size: calc(13px * var(--fs));
+  font-weight: 400;
+  color: var(--ink3);
+}
+.lyr-flat {
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: calc(13px * var(--fs));
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--ink2);
+}
+.lyr-flat:hover {
+  background: var(--sunk);
+}
+.lyr-flat:is([aria-pressed='true'], [aria-expanded='true']) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.lyr-tools {
+  position: relative;
+}
+.lyr-tools .lyr-menu {
+  top: calc(100% + 4px);
+  right: 0;
+}
+
+.lyr-btn,
+.lyr-go {
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--button);
+  color: var(--ink2);
+  font-size: calc(12.5px * var(--fs));
+  font-weight: 600;
+  white-space: nowrap;
+}
+.lyr-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.lyr-btn svg {
+  width: 13px;
+  height: 13px;
+  fill: currentColor;
+}
+.lyr-go {
+  border-color: transparent;
+  background: var(--solid);
+  color: #fff;
+}
+.lyr-go:hover {
+  background: var(--solid-hover);
+}
+.lyr-icon,
+.lyr-grip {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--ink3);
+}
+.lyr-icon:is(:hover, [aria-expanded='true']),
+.lyr-grip:hover {
+  background: var(--sunk);
+  color: var(--ink);
+}
+.lyr .lyr-grip {
+  cursor: grab;
+  touch-action: none;
+}
+.lyr-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lyr-menu {
+  position: absolute;
+  z-index: 5;
+  width: 276px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 12px 32px rgba(2, 6, 23, 0.28);
+  font-size: calc(13px * var(--fs));
+  font-weight: 600;
+  color: var(--ink2);
+}
+.lyr-menu > button {
+  width: 100%;
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 11px;
+  border-radius: 8px;
+  text-align: left;
+}
+.lyr-menu > button:hover:not(:disabled) {
+  background: var(--sunk);
+  color: var(--ink);
+}
+.lyr-menu > button.lyr-del {
+  color: var(--bad);
+}
+.lyr-menu small {
+  font-size: calc(12px * var(--fs));
+  font-weight: 400;
+}
+.lyr-menu hr {
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.lyr-menu p {
+  padding: 4px 11px 6px;
+  font-weight: 400;
+}
+.lyr-menu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 5px 3px 11px;
+  white-space: nowrap;
+}
+.lyr-menu-row div {
+  display: flex;
+  gap: 4px;
+}
+.lyr-menu-row :is(button, select) {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--button);
+  font-size: calc(12.5px * var(--fs));
+  font-variant-numeric: tabular-nums;
+}
+.lyr-menu-row option {
+  background: var(--panel);
+}
+.lyr-menu-row button:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.lyr-note {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px 6px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--sunk);
+  font-size: calc(13px * var(--fs));
+  color: var(--ink2);
+}
+.lyr-translation {
+  flex: none;
+  max-height: 46%;
+  overflow-y: auto;
+  padding: 6px 8px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.lyr-translation > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: 8px;
+}
+
+.lyr-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-anchor: none;
+  padding-bottom: 18px;
+}
+.lyr-empty {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+  color: var(--ink2);
+}
+.lyr-empty p {
+  color: var(--ink3);
+}
+.lyr-line {
+  position: relative;
+  scroll-margin: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.lyr-pick {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 10px;
+  padding: 5px 44px 5px 16px;
+  text-align: left;
+}
+.lyr-pick:hover {
+  background: var(--sunk);
+}
+.lyr-line.now .lyr-pick {
+  background: var(--accent-soft);
+}
+.lyr-pick time {
+  font-size: calc(12.5px * var(--fs));
+  font-variant-numeric: tabular-nums;
+  color: var(--ink3);
+}
+.lyr-pick :is(b, small),
+.lyr-ghost :is(b, small) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lyr-pick b,
+.lyr-ghost b {
+  font-size: calc(14.5px * var(--fs));
+}
+.lyr-pick small,
+.lyr-ghost small {
+  min-height: 1.4em;
+  font-size: calc(12.5px * var(--fs));
+  color: var(--ink3);
+}
+.lyr-fixed {
+  font-size: calc(12px * var(--fs));
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--accent);
+}
+.lyr-line > .lyr-grip {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  translate: 0 -50%;
+  opacity: 0;
+}
+.lyr-line:hover > .lyr-grip,
+.lyr-line > .lyr-grip:focus-visible {
+  opacity: 1;
+}
+.lyr-ins {
+  position: absolute;
+  z-index: 2;
+  right: 8px;
+  bottom: -10px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 9px 0 5px;
+  border-radius: 10px;
+  background: var(--solid);
+  color: #fff;
+  font-size: calc(12px * var(--fs));
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+}
+.lyr .lyr-ins svg {
+  width: 13px;
+  height: 13px;
+}
+.lyr-line.near > .lyr-ins,
+.lyr-ins:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+/* Touching a row also sets :hover, which would arm the hidden button under the finger. */
+@media (hover: hover) {
+  .lyr-line:hover > .lyr-ins {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+.lyr-line.near > .lyr-ins:not(:hover) {
+  background: var(--panel);
+  color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.lyr-dragging,
+.lyr-dragging * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+.lyr-dragging .lyr-line > .lyr-ins {
+  opacity: 0;
+}
+.lyr-line.held > * {
+  opacity: 0.35;
+}
+.lyr-line:is(.before, .after)::before {
+  content: '';
+  position: absolute;
+  z-index: 3;
+  left: 8px;
+  right: 8px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.lyr-line.before::before {
+  top: -2px;
+}
+.lyr-line.after::before {
+  bottom: -2px;
+}
+.lyr-ghost {
+  position: fixed;
+  z-index: 40;
+  max-width: 260px;
+  padding: 7px 13px;
+  border: 1px solid var(--accent);
+  border-radius: 9px;
+  background: var(--panel);
+  box-shadow: 0 12px 28px rgba(2, 6, 23, 0.3);
+  pointer-events: none;
+}
+
+.lyr-edit {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  padding: 7px 16px 15px;
+  background: var(--sunk);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+html[data-theme='light'] .lyr-edit {
+  background: #f8fafc;
+}
+.lyr-edit-top {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.lyr-edit-top b {
+  font-size: calc(13px * var(--fs));
+  color: var(--ink3);
+}
+.lyr-edit-top .lyr-fixed {
+  margin-left: 4px;
+}
+.lyr-edit-top .lyr-btn {
+  margin-left: auto;
+}
+.lyr-line-menu {
+  top: 40px;
+  right: 14px;
+}
+.lyr-error {
+  font-size: calc(13px * var(--fs));
+  color: var(--bad);
+}
+.lyr-two,
+.lyr-three {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.lyr-three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.lyr-field {
+  display: grid;
+  gap: 2px;
+  font-size: calc(12px * var(--fs));
+  color: var(--ink3);
+}
+.lyr-input {
+  width: 100%;
+  min-width: 0;
+  height: var(--row);
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--button);
+  color: var(--ink);
+  font-size: calc(13.5px * var(--fs));
+}
+.lyr-input:hover {
+  border-color: var(--line-strong);
+}
+.lyr-jp {
+  font-size: calc(15px * var(--fs));
+  font-weight: 700;
+}
+.lyr-num {
+  height: var(--row);
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--button);
+  overflow: hidden;
+}
+.lyr-num button {
+  width: 21px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--ink3);
+}
+.lyr-num button:hover {
+  background: var(--sunk);
+  color: var(--ink);
+}
+.lyr-num svg {
+  width: 13px;
+  height: 13px;
+}
+.lyr-num input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  background: none;
+  color: var(--ink);
+  font-size: calc(13px * var(--fs));
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.lyr-num :is(button, input):focus-visible {
+  outline-offset: -2px;
+}
+.lyr-num .lyr-stamp {
+  width: calc(37px * var(--fs));
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: calc(12.5px * var(--fs));
+  font-weight: 700;
+  white-space: nowrap;
+}
+.lyr-num .lyr-stamp:is(:hover, :active) {
+  background: var(--solid);
+  color: #fff;
+}
+.lyr-words {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.lyr-word {
+  min-width: 34px;
+  padding: 3px 8px 4px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--button);
+  text-align: center;
+  line-height: 1.22;
+}
+.lyr-word:is(:hover, [data-singing='true']) {
+  border-color: var(--accent);
+}
+.lyr-word[aria-expanded='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.lyr-word :is(i, b, span) {
+  display: block;
+  min-height: 1.22em;
+}
+.lyr-word i {
+  font-size: calc(11px * var(--fs));
+  font-style: normal;
+  color: var(--ink3);
+}
+.lyr-word b {
+  font-size: calc(15px * var(--fs));
+}
+.lyr-word span {
+  font-size: calc(12.5px * var(--fs));
+  color: var(--pron);
+}
+.lyr-word-edit {
+  display: grid;
+  gap: 7px;
+  padding: 8px 9px 9px;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.lyr-alts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: calc(12.5px * var(--fs));
+  color: var(--ink3);
+}
+.lyr-alts button {
+  padding: 2px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--ink2);
+}
+.lyr-alts button:hover {
+  border-color: var(--accent);
+}
+.lyr-alts button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+@media (hover: none) {
+  .lyr {
+    --row: 40px;
+  }
+  .lyr-pick {
+    padding-block: 11px;
+  }
+  .lyr-line > .lyr-grip {
+    opacity: 1;
+  }
+  .lyr :is(.lyr-btn, .lyr-go, .lyr-flat, .lyr-icon, .lyr-grip) {
+    height: 38px;
+  }
+  .lyr-menu > button {
+    min-height: 42px;
+  }
+}
